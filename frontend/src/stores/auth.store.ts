@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import type { User, RoleType, AuthResponse } from '../types';
 import { authService } from '../services/auth.service';
 import { useWarehouseStore } from './warehouse.store';
+import { useCompanyStore } from './company.store';
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(localStorage.getItem('token'));
@@ -68,6 +69,8 @@ export const useAuthStore = defineStore('auth', () => {
       selectedWarehouseId.value = null;
       localStorage.removeItem('selectedWarehouseId');
     }
+
+    useCompanyStore().fetchCompanyProfile(true);
   }
 
   function setWarehouseContext(warehouseId: number | null) {

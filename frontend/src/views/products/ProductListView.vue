@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
+import { useCompanyStore } from '../../stores/company.store';
 import { productService } from '../../services/catalog.service';
 import type { Product, ProductSortBy, SortOrder } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
@@ -14,6 +15,7 @@ import ProductDocumentModal from '../../components/products/ProductDocumentModal
 import ProductImportModal from '../../components/products/ProductImportModal.vue';
 
 const authStore = useAuthStore();
+const companyStore = useCompanyStore();
 const products = ref<Product[]>([]);
 const loading = ref(true);
 const searchQuery = ref('');
@@ -47,7 +49,7 @@ const editingProduct = ref<Product | null>(null);
 const productForm = ref({
   reference: '',
   name: '',
-  brand: 'WEHAND',
+  brand: '',
   purchasePrice: 0,
   salePrice: 0,
   facturePrice: null as number | null,
@@ -331,7 +333,7 @@ function openCreateModal() {
   productForm.value = {
     reference: '',
     name: '',
-    brand: 'WEHAND',
+    brand: companyStore.profile.defaultBrand || '',
     purchasePrice: 0,
     salePrice: 0,
     facturePrice: null,
@@ -363,7 +365,9 @@ async function handleSaveProduct() {
   try {
     const payload = {
       ...productForm.value,
-      brand: (productForm.value.brand && productForm.value.brand.trim()) ? productForm.value.brand.trim() : 'WEHAND',
+      brand: (productForm.value.brand && productForm.value.brand.trim())
+        ? productForm.value.brand.trim()
+        : (companyStore.profile.defaultBrand || ''),
       boxSize: Math.max(0, Number(productForm.value.boxSize) || 0),
       minStockAlert: Math.max(0, Math.floor(Number(productForm.value.minStockAlert) || 0)),
     };
@@ -388,7 +392,7 @@ async function handleSaveProduct() {
     <div class="page-header">
       <div>
         <h1 class="page-title">Catalogue Produits</h1>
-        <p class="text-muted">Référentiel des outillages industriels & grille tarifaire</p>
+        <p class="text-muted">Référentiel produits & grille tarifaire</p>
       </div>
       <div class="header-actions">
         <!-- Overflow Export Menu for whole catalog (only when no active selection) -->
@@ -774,8 +778,7 @@ async function handleSaveProduct() {
         <AppInput
           v-model="productForm.brand"
           label="Marque / Fabricant"
-          placeholder="WEHAND"
-          required
+          placeholder="Ex: Marque"
         />
         <div class="form-row">
           <AppInput

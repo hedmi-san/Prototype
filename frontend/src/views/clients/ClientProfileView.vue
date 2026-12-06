@@ -5,6 +5,7 @@ import type { ClientDetail, StatementOfAccount, Sale, ClientPayment, ClientRefun
 import { clientService, type StatementQueryParams } from '../../services/client.service';
 import { useWarehouseStore } from '../../stores/warehouse.store';
 import { useAuthStore } from '../../stores/auth.store';
+import { useCompanyStore } from '../../stores/company.store';
 import { formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
 import AppButton from '../../components/common/AppButton.vue';
 import AppBadge from '../../components/common/AppBadge.vue';
@@ -19,6 +20,7 @@ const route = useRoute();
 const router = useRouter();
 const warehouseStore = useWarehouseStore();
 const authStore = useAuthStore();
+const companyStore = useCompanyStore();
 
 const clientId = computed(() => Number(route.params.id));
 const client = ref<ClientDetail | null>(null);
@@ -286,7 +288,7 @@ async function submitAdjustment() {
     <header class="print-header">
       <div class="print-header-top">
         <div class="print-brand-left">
-          <div class="print-company-name">&bull; EURL BOUSFOR HOSNA</div>
+          <div class="print-company-name">{{ companyStore.legalName }}</div>
           <div class="print-doc-title">Extrait de Compte Client (Situation Financière)</div>
           <div class="print-doc-subtitle">Grand Livre des Ventes, Règlements et Dettes</div>
         </div>

@@ -803,3 +803,27 @@ export interface SaleWithoutFacture {
   saleDate?: string | null;
 }
 
+export interface PublicCompanyBranding {
+  shortName: string;
+  legalName: string;
+  tagline: string;
+  logoDataUrl: string | null;
+}
+
+export interface CompanyProfile extends PublicCompanyBranding {
+  factureName: string;
+  activity: string;
+  capital: string;
+  address: string;
+  phone: string;
+  email: string;
+  rc: string;
+  nif: string;
+  art: string;
+  nis: string;
+  defaultBrand: string;
+  showroomPrefixEnabled: boolean;
+  updatedAt?: string;
+}
+
+

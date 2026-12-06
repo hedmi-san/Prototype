@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
+import { useCompanyStore } from '../../stores/company.store';
 import { reportService } from '../../services/admin-reports.service';
 import type { FinancialReport } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
@@ -11,6 +12,7 @@ import AppSkeleton from '../../components/common/AppSkeleton.vue';
 import AppPeriodNavigator from '../../components/common/AppPeriodNavigator.vue';
 
 const authStore = useAuthStore();
+const companyStore = useCompanyStore();
 const period = ref(new Date().toISOString().slice(0, 7)); // YYYY-MM
 const activeRange = ref<ComputedPeriodRange | null>(null);
 const report = ref<FinancialReport | null>(null);
@@ -74,7 +76,7 @@ function handlePrint() {
     <header class="print-header">
       <div class="print-header-top">
         <div>
-          <div class="print-company-name">DISTRI-TOOLS DZ &bull; EURL BOUSFOR HOSNA</div>
+          <div class="print-company-name">{{ companyStore.legalName }}</div>
           <h1 class="print-doc-title">Compte de Résultat Financier (P&L)</h1>
           <p class="print-doc-subtitle">Revenus consolidés, coût des marchandises vendues, charges d'exploitation et marge nette</p>
         </div>
@@ -122,7 +124,7 @@ function handlePrint() {
     <div class="card statement-card">
       <div class="statement-header">
         <div>
-          <h2>BOUSFOR HOSNA</h2>
+          <h2>{{ companyStore.shortName }}</h2>
           <p class="text-caption text-muted">Compte de Résultat pour la période : {{ activeRange?.label || report?.period }}</p>
           <p class="text-caption text-muted">Entité Entrepôt : {{ report?.warehouseName }}</p>
         </div>
@@ -145,7 +147,7 @@ function handlePrint() {
           <span></span>
         </div>
         <div class="line-row">
-          <span class="line-indent">Ventes brutes d'outillage facturées</span>
+          <span class="line-indent">Ventes brutes de marchandises facturées</span>
           <span class="font-mono font-bold">{{ formatCurrency(report?.totalRevenue) }}</span>
         </div>
         <div class="line-row subtotal-row">

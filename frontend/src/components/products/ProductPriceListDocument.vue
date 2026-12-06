@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
 import type { Product } from '../../types';
+import { useCompanyStore } from '../../stores/company.store';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
 
 interface Props {
@@ -12,11 +13,22 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  companyName: 'EURL BOUSFOR GEN TRADING IMP.EXP',
-  subtitle: 'OUTILLAGES & QUINCAILLERIE INDUSTRIELLE',
+  companyName: '',
+  subtitle: '',
   documentTitle: 'LISTE DE VENTE & TARIFS (DEVIS)',
   printDate: () => new Date(),
 });
+
+const companyStore = useCompanyStore();
+
+onMounted(() => {
+  if (!companyStore.loadedFull) {
+    companyStore.fetchCompanyProfile();
+  }
+});
+
+const effectiveCompanyName = computed(() => props.companyName || companyStore.legalName);
+const effectiveSubtitle = computed(() => props.subtitle || companyStore.profile.activity || '');
 
 const formattedPrintDate = computed(() => {
   return formatDateTime(props.printDate, false);
@@ -28,8 +40,8 @@ const formattedPrintDate = computed(() => {
     <!-- Header -->
     <header class="doc-header">
       <div class="header-main">
-        <h1 class="company-title">{{ companyName }}</h1>
-        <h2 class="company-subtitle">{{ subtitle }}</h2>
+        <h1 class="company-title">{{ effectiveCompanyName }}</h1>
+        <h2 v-if="effectiveSubtitle" class="company-subtitle">{{ effectiveSubtitle }}</h2>
       </div>
       <div class="header-meta">
         <div class="meta-row">

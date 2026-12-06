@@ -1961,7 +1961,7 @@ async function handleConfirmCancelLine() {
           <AppInput
             v-model="createFactureForm.clientArt"
             label="N° Article d'Imposition (ART)"
-            placeholder="Ex: 19204502299"
+            placeholder="Ex: 16012345678"
           />
           <AppInput
             v-model="createFactureForm.clientNis"

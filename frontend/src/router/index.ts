@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router';
 import AuthLayout from '../layouts/AuthLayout.vue';
 import DashboardLayout from '../layouts/DashboardLayout.vue';
 import { useAuthStore } from '../stores/auth.store';
+import { useCompanyStore } from '../stores/company.store';
 
 const router = createRouter({
   history: createWebHistory(),
@@ -135,6 +136,12 @@ const router = createRouter({
           component: () => import('../views/admin/WarehousesView.vue'),
           meta: { requiresAdmin: true, title: 'Gestion des Entrepôts' },
         },
+        {
+          path: 'admin/company',
+          name: 'admin-company',
+          component: () => import('../views/admin/CompanySettingsView.vue'),
+          meta: { requiresAdmin: true, title: 'Paramètres Entreprise' },
+        },
       ],
     },
     {
@@ -161,8 +168,10 @@ router.beforeEach((to, from, next) => {
 });
 
 router.afterEach((to) => {
-  const title = (to.meta?.title as string) || 'BOUSFOR HOSNA';
-  document.title = `${title} | BOUSFOR HOSNA`;
+  const companyStore = useCompanyStore();
+  const brand = companyStore.shortName;
+  const title = (to.meta?.title as string) || brand;
+  document.title = title === brand ? brand : `${title} | ${brand}`;
 });
 
 export default router;

@@ -4,11 +4,11 @@
 TBD - created by archiving change transfer-transport-slip. Update Purpose after archive.
 ## Requirements
 ### Requirement: Printable Transport Slip Generation
-The system SHALL provide a printable logistics document ("Bon de transport") for inter-warehouse transfers that have been approved.
+The system SHALL provide a printable logistics document ("Bon de transport") for inter-warehouse transfers that have been approved, displaying the configured company profile's legal name and activity subtitle.
 
 #### Scenario: Rendering transfer details on the transport slip
 - **WHEN** an authorized user opens the transport slip for an approved transfer
-- **THEN** the system displays the company header (`EURL BOUSFOR GEN TRADING IMP.EXP`), the document title "BON DE TRANSPORT INTER-ENTREPÔTS", the transfer number, the creation/approval date, the source warehouse name and code, and the destination warehouse name and code
+- **THEN** the system displays the configured company header (`company.legalName` and optional `company.activity`), the document title "BON DE TRANSPORT", the transfer number, the creation/approval date, the source warehouse name and code, and the destination warehouse name and code
 
 #### Scenario: Displaying item reference, name, and approved quantity
 - **WHEN** the transport slip manifest is rendered

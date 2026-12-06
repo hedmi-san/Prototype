@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
 import type { SaleFulfillmentLine, Sale } from '../../types';
+import { useCompanyStore } from '../../stores/company.store';
 import { generateBarcodeSvg } from '../../utils/barcode';
 import { formatCurrency, formatInvoiceDate } from '../../utils/formatters';
 import AppButton from '../common/AppButton.vue';
@@ -12,8 +13,19 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  companyName: 'EURL BOUSFOR GEN TRADING IMP.EXP',
+  companyName: '',
 });
+
+const companyStore = useCompanyStore();
+
+onMounted(() => {
+  if (!companyStore.loadedFull) {
+    companyStore.fetchCompanyProfile();
+  }
+});
+
+const effectiveCompanyName = computed(() => props.companyName || companyStore.legalName);
+const effectiveCompanyActivity = computed(() => companyStore.profile.activity || '');
 
 const isPrepaid = computed(() => {
   return props.line.paymentStatus === 'PAID';
@@ -47,8 +59,8 @@ function printSlip() {
       <div class="slip-header">
         <div class="company-brand">
           <div>
-          <h2 class="company-name">{{ companyName }}</h2>
-          <p class="company-sub">IMPORTATION & DISTRIBUTION OUTILLAGE & QUINCAILLERIE</p>
+          <h2 class="company-name">{{ effectiveCompanyName }}</h2>
+          <p v-if="effectiveCompanyActivity" class="company-sub">{{ effectiveCompanyActivity }}</p>
           <p class="company-doc-line">DOCUMENT LOGISTIQUE · ORIGINAL CLIENT</p>
           </div>
         </div>

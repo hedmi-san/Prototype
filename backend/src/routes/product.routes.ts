@@ -265,7 +265,9 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: Auth
       return sendError(res, 'Reference, name, purchasePrice, and salePrice are required', 400);
     }
 
-    const validBrand = (typeof brand === 'string' && brand.trim()) ? brand.trim() : 'WEHAND';
+    const companyRes = await query('SELECT default_brand FROM company_settings WHERE id = 1');
+    const configuredDefaultBrand = String(companyRes.rows[0]?.default_brand || '').trim();
+    const validBrand = (typeof brand === 'string' && brand.trim()) ? brand.trim() : configuredDefaultBrand;
 
     const existing = await query('SELECT id FROM products WHERE reference = $1', [reference]);
     if (existing.rowCount && existing.rowCount > 0) {
@@ -463,12 +465,15 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
       stock: number;
     }>();
 
+    const companyRes = await query('SELECT default_brand FROM company_settings WHERE id = 1');
+    const configuredDefaultBrand = String(companyRes.rows[0]?.default_brand || '').trim();
+
     for (const item of items) {
       const ref = String(item.code || item.reference || '').trim().toUpperCase();
       if (!ref) continue;
 
       const name = String(item.name || item.designation || '').trim() || `Produit ${ref}`;
-      const brand = String(item.brand || '').trim() || 'WEHAND';
+      const brand = String(item.brand || '').trim() || configuredDefaultBrand;
 
       // Parse stock safely: if text (like 'TOURNEVIS'), NaN, or negative, clamp to 0
       let stock = 0;

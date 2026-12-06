@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
 import { useWarehouseStore } from '../../stores/warehouse.store';
+import { useCompanyStore } from '../../stores/company.store';
 import AppModal from '../common/AppModal.vue';
 import AppButton from '../common/AppButton.vue';
 import AppBadge from '../common/AppBadge.vue';
@@ -29,6 +30,7 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore();
 const warehouseStore = useWarehouseStore();
+const companyStore = useCompanyStore();
 
 const selectedWarehouseId = ref<number>(0);
 const isParsing = ref(false);
@@ -156,7 +158,7 @@ async function processFile(file: File) {
   executionResult.value = null;
 
   try {
-    const res = await parseStockExcel(file);
+    const res = await parseStockExcel(file, companyStore.profile.defaultBrand || '');
     parseResult.value = res;
   } catch (err: any) {
     parseError.value = err.message || "Échec de l'analyse du fichier Excel.";

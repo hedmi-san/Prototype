@@ -39,7 +39,7 @@ function normalizeHeader(h: string): string {
     .replace(/[\u0300-\u036f]/g, ''); // strip accents
 }
 
-export async function parseStockExcel(file: File): Promise<ExcelParseResult> {
+export async function parseStockExcel(file: File, defaultBrand = ''): Promise<ExcelParseResult> {
   const buffer = await file.arrayBuffer();
   const workbook = read(buffer, { type: 'array' });
 
@@ -225,7 +225,7 @@ export async function parseStockExcel(file: File): Promise<ExcelParseResult> {
     validItems.push({
       code,
       name,
-      brand: 'WEHAND',
+      brand: defaultBrand.trim(),
       stock,
       purchasePrice,
       salePrice,

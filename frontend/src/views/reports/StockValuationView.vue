@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
+import { useCompanyStore } from '../../stores/company.store';
 import { reportService } from '../../services/admin-reports.service';
 import { inventoryService } from '../../services/operations.service';
 import type { StockValuationReport } from '../../types';
@@ -9,6 +10,7 @@ import AppTable from '../../components/common/AppTable.vue';
 import AppButton from '../../components/common/AppButton.vue';
 
 const authStore = useAuthStore();
+const companyStore = useCompanyStore();
 const report = ref<StockValuationReport | null>(null);
 const loading = ref(true);
 const exporting = ref(false);
@@ -79,7 +81,7 @@ function handlePrint() {
     <header class="print-header">
       <div class="print-header-top">
         <div>
-          <div class="print-company-name">EURL BOUSFOR HOSNA</div>
+          <div class="print-company-name">{{ companyStore.legalName }}</div>
           <h1 class="print-doc-title">État de Valorisation des Stocks </h1>
           <p class="print-doc-subtitle">Valorisation des actifs basée sur les prix d'achat actuels : &sum;(Unités Physiques &times; Prix d'Achat)</p>
         </div>

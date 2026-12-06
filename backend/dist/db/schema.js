@@ -40,7 +40,7 @@ export async function initSchema() {
       id SERIAL PRIMARY KEY,
       reference VARCHAR(50) NOT NULL UNIQUE,
       name VARCHAR(255) NOT NULL,
-      brand VARCHAR(100) NOT NULL DEFAULT 'WEHAND',
+      brand VARCHAR(100) NOT NULL DEFAULT '',
       description TEXT,
       purchase_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
       sale_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
@@ -335,6 +335,27 @@ export async function initSchema() {
       total NUMERIC(14, 2) NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS company_settings (
+      id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+      short_name VARCHAR(100) NOT NULL DEFAULT 'Mon Entreprise',
+      legal_name VARCHAR(255) NOT NULL DEFAULT 'Mon Entreprise',
+      facture_name VARCHAR(255) NOT NULL DEFAULT '',
+      tagline VARCHAR(255) NOT NULL DEFAULT '',
+      activity VARCHAR(255) NOT NULL DEFAULT '',
+      capital VARCHAR(100) NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      phone VARCHAR(150) NOT NULL DEFAULT '',
+      email VARCHAR(150) NOT NULL DEFAULT '',
+      rc VARCHAR(100) NOT NULL DEFAULT '',
+      nif VARCHAR(100) NOT NULL DEFAULT '',
+      art VARCHAR(100) NOT NULL DEFAULT '',
+      nis VARCHAR(100) NOT NULL DEFAULT '',
+      logo_data_url TEXT,
+      default_brand VARCHAR(100) NOT NULL DEFAULT '',
+      showroom_prefix_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
   `);
     // Migrations for existing databases
     await query(`
@@ -363,6 +384,13 @@ export async function initSchema() {
     ALTER TABLE clients ADD COLUMN IF NOT EXISTS num_fiscal VARCHAR(100);
     ALTER TABLE clients ALTER COLUMN phone TYPE VARCHAR(150);
     ALTER TABLE factures ADD COLUMN IF NOT EXISTS client_nis VARCHAR(100);
+    ALTER TABLE products ALTER COLUMN brand SET DEFAULT '';
+  `);
+    // Ensure singleton company settings row exists with neutral defaults
+    await query(`
+    INSERT INTO company_settings (id, short_name, legal_name, default_brand, showroom_prefix_enabled)
+    VALUES (1, 'Mon Entreprise', 'Mon Entreprise', '', FALSE)
+    ON CONFLICT (id) DO NOTHING;
   `);
     // Ensure default walk-in client exists
     await query(`

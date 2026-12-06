@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
 import type { Facture } from '../../types';
+import { useCompanyStore } from '../../stores/company.store';
 import { generateBarcodeSvg, formatTradeBarcode } from '../../utils/barcode';
 import { formatInvoiceAmount, formatInvoiceDate } from '../../utils/formatters';
 import { amountToFrenchWords } from '../../utils/numberToWords';
@@ -20,24 +21,44 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  companyName: 'EURL BOUSFOR Gen Trading VENTE EN GROS',
-  companySubtitle: 'COMMERCE DE GROS DE QUINCAILLERIE ET FOURNITURES POUR PLOMBERIE ET CHAUFFAGE',
-  companyCapital: '385 000 000.00',
+  companyName: '',
+  companySubtitle: '',
+  companyCapital: '',
   companyAddress: '',
   companyPhone: '',
-  companyEmail: 'bousfor.hosna@yahoo.fr',
-  companyRc: '19 B 0093646-19/01',
-  companyArt: '19204502299',
-  companyIf: '00191900936463819001',
+  companyEmail: '',
+  companyRc: '',
+  companyArt: '',
+  companyIf: '',
   companyNis: '',
 });
 
-const companyAddress = computed(() => {
-  return props.facture?.warehouseName || props.companyAddress || props.facture?.warehouseAddress || '';
+const companyStore = useCompanyStore();
+
+onMounted(() => {
+  if (!companyStore.loadedFull) {
+    companyStore.fetchCompanyProfile();
+  }
 });
 
-const companyPhone = computed(() => {
-  return props.facture?.warehousePhone || props.companyPhone || '';
+const effectiveCompanyName = computed(() => props.companyName || companyStore.factureHeaderName);
+const effectiveCompanySubtitle = computed(() => props.companySubtitle || companyStore.profile.activity || '');
+const effectiveCompanyCapital = computed(() => props.companyCapital || companyStore.profile.capital || '');
+const effectiveCompanyAddress = computed(() => props.companyAddress || companyStore.profile.address || '');
+const effectiveCompanyPhone = computed(() => props.companyPhone || companyStore.profile.phone || '');
+const effectiveCompanyEmail = computed(() => props.companyEmail || companyStore.profile.email || '');
+const effectiveCompanyRc = computed(() => props.companyRc || companyStore.profile.rc || '');
+const effectiveCompanyArt = computed(() => props.companyArt || companyStore.profile.art || '');
+const effectiveCompanyIf = computed(() => props.companyIf || companyStore.profile.nif || '');
+const effectiveCompanyNis = computed(() => props.companyNis || companyStore.profile.nis || '');
+
+const legalFooterItems = computed(() => {
+  const items: { label: string; value: string }[] = [];
+  if (effectiveCompanyRc.value) items.push({ label: 'RC', value: effectiveCompanyRc.value });
+  if (effectiveCompanyArt.value) items.push({ label: 'Art', value: effectiveCompanyArt.value });
+  if (effectiveCompanyIf.value) items.push({ label: 'IF', value: effectiveCompanyIf.value });
+  if (effectiveCompanyNis.value) items.push({ label: 'NIS', value: effectiveCompanyNis.value });
+  return items;
 });
 
 const formattedDate = computed(() => {
@@ -72,13 +93,14 @@ const totalItems = computed(() => props.facture?.items?.length || 0);
   <div class="facture-a4-sheet">
     <!-- Company Header -->
     <header class="facture-header">
-      <h1 class="company-name">{{ companyName }}</h1>
-      <p class="company-subtitle">{{ companySubtitle }}</p>
-      <p class="company-capital">AU CAPITAL DE: {{ companyCapital }}</p>
-      <p v-if="companyAddress" class="company-address">{{ companyAddress }}</p>
-      <p class="company-contact">
-        <span v-if="companyPhone">Tel : {{ companyPhone }} </span>
-        <span>  E-MAIL {{ companyEmail }}</span>
+      <h1 class="company-name">{{ effectiveCompanyName }}</h1>
+      <p v-if="effectiveCompanySubtitle" class="company-subtitle">{{ effectiveCompanySubtitle }}</p>
+      <p v-if="effectiveCompanyCapital" class="company-capital">AU CAPITAL DE: {{ effectiveCompanyCapital }}</p>
+      <p v-if="effectiveCompanyAddress" class="company-address">{{ effectiveCompanyAddress }}</p>
+      <p v-if="effectiveCompanyPhone || effectiveCompanyEmail" class="company-contact">
+        <span v-if="effectiveCompanyPhone">Tel : {{ effectiveCompanyPhone }}</span>
+        <span v-if="effectiveCompanyPhone && effectiveCompanyEmail">&nbsp;&nbsp;</span>
+        <span v-if="effectiveCompanyEmail">E-MAIL {{ effectiveCompanyEmail }}</span>
       </p>
     </header>
 
@@ -218,10 +240,14 @@ const totalItems = computed(() => props.facture?.items?.length || 0);
     </footer>
 
     <!-- Legal Footer -->
-    <div class="legal-footer-divider" />
-    <div class="legal-footer">
-      RC : {{ companyRc }}&nbsp;&nbsp;Art : {{ companyArt }}&nbsp;&nbsp;IF: {{ companyIf }}&nbsp;&nbsp;NIS : {{ companyNis }}
-    </div>
+    <template v-if="legalFooterItems.length > 0">
+      <div class="legal-footer-divider" />
+      <div class="legal-footer">
+        <span v-for="(item, idx) in legalFooterItems" :key="item.label">
+          <span v-if="idx > 0">&nbsp;&nbsp;&nbsp;</span>{{ item.label }} : {{ item.value }}
+        </span>
+      </div>
+    </template>
   </div>
 </template>
 

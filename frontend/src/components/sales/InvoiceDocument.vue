@@ -2,6 +2,7 @@
 import { computed, onMounted } from 'vue';
 import type { Sale } from '../../types';
 import { useWarehouseStore } from '../../stores/warehouse.store';
+import { useCompanyStore } from '../../stores/company.store';
 import { generateBarcodeSvg, formatTradeBarcode } from '../../utils/barcode';
 import {
   formatInvoiceAmount,
@@ -22,7 +23,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  companyName: 'EURL BOUSFOR GEN TRADING IMP.EXP',
+  companyName: '',
   warehouseNameOverride: '',
   phoneNumbers: '',
   documentType: 'Vente',
@@ -32,52 +33,76 @@ const props = withDefaults(defineProps<Props>(), {
 });
 
 const warehouseStore = useWarehouseStore();
+const companyStore = useCompanyStore();
 
 onMounted(async () => {
+  const tasks: Promise<any>[] = [];
   if (warehouseStore.warehouses.length === 0) {
-    try {
-      await warehouseStore.fetchWarehouses();
-    } catch (e) {
-      console.error('Failed to load warehouses in InvoiceDocument', e);
-    }
+    tasks.push(
+      warehouseStore.fetchWarehouses().catch((e) => {
+        console.error('Failed to load warehouses in InvoiceDocument', e);
+      })
+    );
+  }
+  if (!companyStore.loadedFull) {
+    tasks.push(companyStore.fetchCompanyProfile());
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
   }
 });
 
-const warehouseDisplay = computed(() => {
+const effectiveCompanyName = computed(() => props.companyName || companyStore.legalName);
+
+const useShowroomHeader = computed(() => {
+  return Boolean(
+    companyStore.profile.showroomPrefixEnabled &&
+    warehouseStore.activeWarehouses.length > 1
+  );
+});
+
+const headerSubheading = computed(() => {
   if (props.warehouseNameOverride && props.warehouseNameOverride.trim().length > 0) {
-    const name = props.warehouseNameOverride.toUpperCase();
+    const name = props.warehouseNameOverride.trim().toUpperCase();
+    if (!useShowroomHeader.value) return props.warehouseNameOverride.trim();
     return name.includes('SHOWROOM') ? name : `SHOWROOM ${name}`;
   }
-  if (props.sale?.warehouseName && props.sale.warehouseName.trim().length > 0) {
-    const name = props.sale.warehouseName.toUpperCase();
-    return name.includes('SHOWROOM') ? name : `SHOWROOM ${name}`;
+
+  if (useShowroomHeader.value) {
+    if (props.sale?.warehouseName && props.sale.warehouseName.trim().length > 0) {
+      const name = props.sale.warehouseName.trim().toUpperCase();
+      return name.includes('SHOWROOM') ? name : `SHOWROOM ${name}`;
+    }
+    const wh = warehouseStore.warehouses.find((w) => w.id === props.sale?.warehouseId);
+    if (wh?.name && wh.name.trim().length > 0) {
+      const name = wh.name.trim().toUpperCase();
+      return name.includes('SHOWROOM') ? name : `SHOWROOM ${name}`;
+    }
   }
-  const wh = warehouseStore.warehouses.find((w) => w.id === props.sale?.warehouseId);
-  if (wh?.name && wh.name.trim().length > 0) {
-    const name = wh.name.toUpperCase();
-    return name.includes('SHOWROOM') ? name : `SHOWROOM ${name}`;
-  }
-  return 'SHOWROOM BOUSFOR';
+
+  return companyStore.profile.address?.trim() || '';
 });
 
 const displayedPhoneNumbers = computed(() => {
   if (props.phoneNumbers && props.phoneNumbers.trim().length > 0) {
     return props.phoneNumbers.trim();
   }
-  if (props.sale?.warehousePhone && props.sale.warehousePhone.trim().length > 0) {
-    return props.sale.warehousePhone.trim();
+  if (useShowroomHeader.value) {
+    if (props.sale?.warehousePhone && props.sale.warehousePhone.trim().length > 0) {
+      return props.sale.warehousePhone.trim();
+    }
+    const wh = warehouseStore.warehouses.find((w) => w.id === props.sale?.warehouseId);
+    if (wh?.phone && wh.phone.trim().length > 0) {
+      return wh.phone.trim();
+    }
+    if (wh?.contactNumber && wh.contactNumber.trim().length > 0) {
+      return wh.contactNumber.trim();
+    }
+    if ((wh as any)?.contact_number && (wh as any).contact_number.trim().length > 0) {
+      return (wh as any).contact_number.trim();
+    }
   }
-  const wh = warehouseStore.warehouses.find((w) => w.id === props.sale?.warehouseId);
-  if (wh?.phone && wh.phone.trim().length > 0) {
-    return wh.phone.trim();
-  }
-  if (wh?.contactNumber && wh.contactNumber.trim().length > 0) {
-    return wh.contactNumber.trim();
-  }
-  if ((wh as any)?.contact_number && (wh as any).contact_number.trim().length > 0) {
-    return (wh as any).contact_number.trim();
-  }
-  return '-';
+  return companyStore.profile.phone?.trim() || '';
 });
 
 const sequenceNumber = computed(() => {
@@ -177,9 +202,9 @@ const displayClientAddress = computed(() => {
   <div class="a4-invoice-sheet printable-invoice-target">
     <!-- Header: Company & Warehouse Info -->
     <header class="invoice-header">
-      <h1 class="company-title">{{ companyName }}</h1>
-      <h2 class="showroom-title">{{ warehouseDisplay }}</h2>
-      <p class="phone-numbers">{{ displayedPhoneNumbers }}</p>
+      <h1 class="company-title">{{ effectiveCompanyName }}</h1>
+      <h2 v-if="headerSubheading" class="showroom-title">{{ headerSubheading }}</h2>
+      <p v-if="displayedPhoneNumbers" class="phone-numbers">{{ displayedPhoneNumbers }}</p>
     </header>
 
     <div class="divider-line" />

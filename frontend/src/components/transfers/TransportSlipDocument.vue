@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
 import type { Transfer } from '../../types';
+import { useCompanyStore } from '../../stores/company.store';
 import { generateBarcodeSvg } from '../../utils/barcode';
 import { formatDateTime, formatNumber } from '../../utils/formatters';
 import AppButton from '../common/AppButton.vue';
@@ -11,8 +12,19 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  companyName: 'EURL BOUSFOR GEN TRADING IMP.EXP',
+  companyName: '',
 });
+
+const companyStore = useCompanyStore();
+
+onMounted(() => {
+  if (!companyStore.loadedFull) {
+    companyStore.fetchCompanyProfile();
+  }
+});
+
+const effectiveCompanyName = computed(() => props.companyName || companyStore.legalName);
+const effectiveCompanyActivity = computed(() => companyStore.profile.activity || '');
 
 const transferNumber = computed(() => {
   return props.transfer.transferNumber || `TRF-${props.transfer.id}`;
@@ -71,8 +83,8 @@ function printSlip() {
       <div class="slip-header">
         <div class="company-brand">
           <div>
-            <h2 class="company-name">{{ companyName }}</h2>
-            <p class="company-sub">IMPORTATION &amp; DISTRIBUTION OUTILLAGE &amp; QUINCAILLERIE</p>
+            <h2 class="company-name">{{ effectiveCompanyName }}</h2>
+            <p v-if="effectiveCompanyActivity" class="company-sub">{{ effectiveCompanyActivity }}</p>
           </div>
         </div>
         <div class="slip-title-box">

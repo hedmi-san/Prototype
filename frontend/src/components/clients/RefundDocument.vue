@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
 import type { ClientRefund } from '../../types';
+import { useCompanyStore } from '../../stores/company.store';
 import { formatCurrency, formatDateTime, amountInFrenchWords } from '../../utils/formatters';
 import AppModal from '../common/AppModal.vue';
 import AppButton from '../common/AppButton.vue';
@@ -13,9 +14,20 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  companyName: 'EURL BOUSFOR GEN TRADING IMP.EXP',
-  companySubtitle: 'OUTILLAGES & QUINCAILLERIE INDUSTRIELLE',
+  companyName: '',
+  companySubtitle: '',
 });
+
+const companyStore = useCompanyStore();
+
+onMounted(() => {
+  if (!companyStore.loadedFull) {
+    companyStore.fetchCompanyProfile();
+  }
+});
+
+const effectiveCompanyName = computed(() => props.companyName || companyStore.legalName);
+const effectiveCompanySubtitle = computed(() => props.companySubtitle || companyStore.profile.activity || '');
 
 const emit = defineEmits<{
   (e: 'update:modelValue', val: boolean): void;
@@ -72,8 +84,8 @@ function handlePrint() {
         <!-- Header -->
         <header class="doc-header">
           <div class="company-block">
-            <h1 class="company-name">{{ companyName }}</h1>
-            <p class="company-subtitle">{{ companySubtitle }}</p>
+            <h1 class="company-name">{{ effectiveCompanyName }}</h1>
+            <p v-if="effectiveCompanySubtitle" class="company-subtitle">{{ effectiveCompanySubtitle }}</p>
             <div class="warehouse-details">
               <span><strong>Dépôt / Caisse :</strong> {{ refund.warehouseName || refund.warehouseCode || 'Principal' }}</span>
               <span v-if="refund.warehouseLocation"> — {{ refund.warehouseLocation }}</span>

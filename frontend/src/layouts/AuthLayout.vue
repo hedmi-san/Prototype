@@ -1,18 +1,38 @@
+<script setup lang="ts">
+import { onMounted } from 'vue';
+import { useCompanyStore } from '../stores/company.store';
+
+const companyStore = useCompanyStore();
+const currentYear = new Date().getFullYear();
+
+onMounted(() => {
+  companyStore.fetchPublicBranding();
+});
+</script>
+
 <template>
   <div class="auth-layout">
     <div class="auth-box">
       <div class="brand-header">
         <div class="brand-logo">
-          <img class="logo-mark" src="../assets/images/logo.png" alt="Logo" />
-          <span class="logo-text">BOUSFOR HOSNA</span>
+          <img
+            v-if="companyStore.profile.logoDataUrl"
+            class="logo-mark"
+            :src="companyStore.profile.logoDataUrl"
+            :alt="companyStore.shortName"
+          />
+          <span v-else class="logo-initials-badge">{{ companyStore.initials }}</span>
+          <span class="logo-text">{{ companyStore.shortName }}</span>
         </div>
-        <p class="brand-tagline">Gestion Multi-Entrepôts de Distribution d'Outillage Industriel</p>
+        <p v-if="companyStore.profile.tagline" class="brand-tagline">
+          {{ companyStore.profile.tagline }}
+        </p>
       </div>
       <div class="auth-card">
         <router-view />
       </div>
       <div class="auth-footer">
-        <span>© 2026 ERUL BOUSFOR GEN TRADING IMP & EXP. Tous droits réservés.</span>
+        <span>© {{ currentYear }} {{ companyStore.legalName }}. Tous droits réservés.</span>
       </div>
     </div>
   </div>
@@ -51,9 +71,25 @@
 }
 
 .logo-mark {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-sm);
+  object-fit: contain;
+}
+
+.logo-initials-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-primary);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .logo-text {

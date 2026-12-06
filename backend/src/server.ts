@@ -21,6 +21,7 @@ import auditRoutes from './routes/audit.routes.js';
 import userRoutes from './routes/user.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import factureRoutes from './routes/facture.routes.js';
+import companyRoutes from './routes/company.routes.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 10000;
@@ -160,6 +161,9 @@ app.use('/notifications', notificationRoutes);
 
 app.use('/api/factures', factureRoutes);
 app.use('/factures', factureRoutes);
+
+app.use('/api/company', companyRoutes);
+app.use('/company', companyRoutes);
 
 // 404 Fallback
 app.use((req: Request, res: Response) => {

@@ -4,6 +4,7 @@ import { useRouter, useRoute } from 'vue-router';
 import { useAuthStore } from '../stores/auth.store';
 import { useWarehouseStore } from '../stores/warehouse.store';
 import { useNotificationStore } from '../stores/notification.store';
+import { useCompanyStore } from '../stores/company.store';
 import { formatRole } from '../utils/formatters';
 import AppBadge from '../components/common/AppBadge.vue';
 import AppButton from '../components/common/AppButton.vue';
@@ -14,12 +15,20 @@ const route = useRoute();
 const authStore = useAuthStore();
 const warehouseStore = useWarehouseStore();
 const notifStore = useNotificationStore();
+const companyStore = useCompanyStore();
 
 const isSidebarOpen = ref(true);
 
 onMounted(async () => {
+  const tasks: Promise<any>[] = [];
   if (warehouseStore.warehouses.length === 0) {
-    await warehouseStore.fetchWarehouses();
+    tasks.push(warehouseStore.fetchWarehouses());
+  }
+  if (!companyStore.loadedFull) {
+    tasks.push(companyStore.fetchCompanyProfile());
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
   }
 });
 
@@ -50,8 +59,14 @@ function handleLogout() {
           </svg>
         </button>
         <div class="brand">
-          <img class="brand-mark" src="../assets/images/logo.png" alt="Logo" />
-          <span class="brand-title">BOUSFOR HOSNA</span>
+          <img
+            v-if="companyStore.profile.logoDataUrl"
+            class="brand-mark"
+            :src="companyStore.profile.logoDataUrl"
+            :alt="companyStore.shortName"
+          />
+          <span v-else class="brand-initials-badge">{{ companyStore.initials }}</span>
+          <span class="brand-title">{{ companyStore.shortName }}</span>
         </div>
       </div>
 
@@ -259,6 +274,19 @@ function handleLogout() {
               </svg>
               <span>Gestion des Entrepôts</span>
             </router-link>
+
+            <router-link to="/admin/company" class="nav-item" active-class="active">
+              <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" />
+                <path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" />
+                <path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2" />
+                <path d="M10 6h4" />
+                <path d="M10 10h4" />
+                <path d="M10 14h4" />
+                <path d="M10 18h4" />
+              </svg>
+              <span>Entreprise</span>
+            </router-link>
           </template>
         </nav>
       </aside>
@@ -334,9 +362,25 @@ function handleLogout() {
 }
 
 .brand-mark {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: 4px;
+  object-fit: contain;
+}
+
+.brand-initials-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background-color: var(--color-primary);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .brand-title {
