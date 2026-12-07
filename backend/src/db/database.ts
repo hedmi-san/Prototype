@@ -18,8 +18,18 @@ const rawConnectionString = process.env.DATABASE_URL || process.env.INTERNAL_DAT
 const connectionString = rawConnectionString ? rawConnectionString.trim() : undefined;
 
 const isLocalConnection = !connectionString 
-  ? (host === 'localhost' || host === '127.0.0.1')
-  : (connectionString.includes('localhost') || connectionString.includes('127.0.0.1'));
+  ? (host === 'localhost' || host === '127.0.0.1' || host === '::1')
+  : (connectionString.includes('localhost') || connectionString.includes('127.0.0.1') || connectionString.includes('[::1]'));
+
+const sslEnv = process.env.PGSSL?.trim().toLowerCase();
+const sslConfig =
+  sslEnv === 'true' || sslEnv === '1'
+    ? { rejectUnauthorized: false }
+    : sslEnv === 'false' || sslEnv === '0'
+      ? false
+      : isLocalConnection
+        ? false
+        : { rejectUnauthorized: false };
 
 /**
  * Ensure target database exists; if not, create it via admin connection
@@ -35,7 +45,7 @@ export async function ensureDatabaseExists(): Promise<void> {
     user,
     password,
     database: 'postgres',
-    ssl: isLocalConnection ? false : { rejectUnauthorized: false },
+    ssl: sslConfig,
   });
 
   try {
@@ -62,7 +72,7 @@ export async function ensureDatabaseExists(): Promise<void> {
 export const pool = connectionString
   ? new pg.Pool({
       connectionString,
-      ssl: isLocalConnection ? false : { rejectUnauthorized: false },
+      ssl: sslConfig,
       max: 20,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
@@ -73,7 +83,7 @@ export const pool = connectionString
       user,
       password,
       database,
-      ssl: isLocalConnection ? false : { rejectUnauthorized: false },
+      ssl: sslConfig,
       max: 20,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
