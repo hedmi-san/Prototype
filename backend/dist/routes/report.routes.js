@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db/database.js';
 import { sendSuccess, sendError } from '../common/response.js';
-import { authenticate, validateWarehouseScope } from '../middleware/auth.js';
+import { authenticate, validateWarehouseScope, enforceWarehouseScope } from '../middleware/auth.js';
 const router = Router();
 function formatDateStr(d) {
     const year = d.getFullYear();
@@ -572,8 +572,43 @@ router.get('/sales', authenticate, async (req, res) => {
 // Consolidated Financial Report
 router.get('/financial', authenticate, async (req, res) => {
     try {
-        const warehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
-        const period = req.query.period ? String(req.query.period) : new Date().toISOString().substring(0, 7);
+        const requestedWarehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
+        let warehouseId;
+        try {
+            warehouseId = enforceWarehouseScope(req.user, requestedWarehouseId);
+        }
+        catch (err) {
+            return sendError(res, err.message, 403);
+        }
+        const rawStartDate = req.query.startDate ? String(req.query.startDate).trim() : undefined;
+        const rawEndDate = req.query.endDate ? String(req.query.endDate).trim() : undefined;
+        const rawPeriod = req.query.period ? String(req.query.period).trim() : undefined;
+        let startDate;
+        let endDate;
+        let period;
+        if (rawStartDate || rawEndDate) {
+            startDate = rawStartDate || rawEndDate;
+            endDate = rawEndDate || rawStartDate;
+            if (startDate > endDate) {
+                [startDate, endDate] = [endDate, startDate];
+            }
+            period = rawPeriod || (startDate === endDate ? startDate : `${startDate}_${endDate}`);
+        }
+        else {
+            const targetPeriod = rawPeriod && /^\d{4}-\d{2}$/.test(rawPeriod)
+                ? rawPeriod
+                : formatDateStr(new Date()).substring(0, 7);
+            const [yearStr, monthStr] = targetPeriod.split('-');
+            const year = Number(yearStr);
+            const month = Number(monthStr);
+            const lastDay = new Date(year, month, 0).getDate();
+            startDate = `${targetPeriod}-01`;
+            endDate = `${targetPeriod}-${String(lastDay).padStart(2, '0')}`;
+            period = targetPeriod;
+        }
+        const startMonth = startDate.substring(0, 7);
+        const endMonth = endDate.substring(0, 7);
+        const round2 = (n) => Math.round(n * 100) / 100;
         let currentWarehouse = null;
         if (warehouseId) {
             const whRes = await query('SELECT name FROM warehouses WHERE id = $1', [warehouseId]);
@@ -583,66 +618,68 @@ router.get('/financial', authenticate, async (req, res) => {
         let revQuery = `
       SELECT SUM(total_amount) as revenue
       FROM sales
-      WHERE status = 'COMPLETED' AND TO_CHAR(created_at, 'YYYY-MM') = $1
+      WHERE status = 'COMPLETED' AND created_at::date >= $1::date AND created_at::date <= $2::date
     `;
-        const revParams = [period];
+        const revParams = [startDate, endDate];
         if (warehouseId) {
             revParams.push(warehouseId);
             revQuery += ` AND warehouse_id = $${revParams.length}`;
         }
         const revRes = await query(revQuery, revParams);
-        const totalRevenue = Number(revRes.rows[0]?.revenue || 0);
+        const totalRevenue = round2(Number(revRes.rows[0]?.revenue || 0));
         // 2. Cost of Goods Sold (COGS)
         let cogsQuery = `
       SELECT SUM(si.quantity * p.purchase_price) as cogs
       FROM sale_items si
       JOIN sales s ON si.sale_id = s.id
       JOIN products p ON si.product_id = p.id
-      WHERE s.status = 'COMPLETED' AND TO_CHAR(s.created_at, 'YYYY-MM') = $1
+      WHERE s.status = 'COMPLETED' AND s.created_at::date >= $1::date AND s.created_at::date <= $2::date
     `;
-        const cogsParams = [period];
+        const cogsParams = [startDate, endDate];
         if (warehouseId) {
             cogsParams.push(warehouseId);
             cogsQuery += ` AND s.warehouse_id = $${cogsParams.length}`;
         }
         const cogsRes = await query(cogsQuery, cogsParams);
-        const totalCogs = Number(cogsRes.rows[0]?.cogs || 0);
-        const grossProfit = totalRevenue - totalCogs;
-        // Categorized Expenses
+        const totalCogs = round2(Number(cogsRes.rows[0]?.cogs || 0));
+        const grossProfit = round2(totalRevenue - totalCogs);
+        // 3. Categorized Expenses
         let expQuery = `
       SELECT category, SUM(amount) as total
       FROM expenses
-      WHERE TO_CHAR(expense_date, 'YYYY-MM') = $1
+      WHERE expense_date::date >= $1::date AND expense_date::date <= $2::date
     `;
-        const expParams = [period];
+        const expParams = [startDate, endDate];
         if (warehouseId) {
             expParams.push(warehouseId);
             expQuery += ` AND warehouse_id = $${expParams.length}`;
         }
-        expQuery += ' GROUP BY category';
+        expQuery += ' GROUP BY category ORDER BY total DESC';
         const expRes = await query(expQuery, expParams);
         const expenseCategories = expRes.rows.map((e) => ({
             category: e.category,
-            total: Number(e.total),
+            total: round2(Number(e.total)),
         }));
-        const totalExpenses = expenseCategories.reduce((sum, e) => sum + e.total, 0);
+        const totalExpenses = round2(expenseCategories.reduce((sum, e) => sum + e.total, 0));
         const expensesByCategory = {};
         for (const exp of expenseCategories) {
             expensesByCategory[exp.category] = exp.total;
         }
-        // Salaries
-        let salQuery = `SELECT SUM(total_amount) as total FROM salaries WHERE period = $1`;
-        const salParams = [period];
+        // 4. Salaries
+        let salQuery = `SELECT SUM(total_amount) as total FROM salaries WHERE period >= $1 AND period <= $2`;
+        const salParams = [startMonth, endMonth];
         if (warehouseId) {
             salParams.push(warehouseId);
             salQuery += ` AND warehouse_id = $${salParams.length}`;
         }
         const salRes = await query(salQuery, salParams);
-        const totalSalaries = Number(salRes.rows[0]?.total || 0);
-        const netProfit = grossProfit - totalExpenses - totalSalaries;
+        const totalSalaries = round2(Number(salRes.rows[0]?.total || 0));
+        const netProfit = round2(grossProfit - totalExpenses - totalSalaries);
         const marginPercentage = totalRevenue > 0 ? (netProfit / totalRevenue) * 100 : 0;
         return sendSuccess(res, {
             period,
+            startDate,
+            endDate,
             warehouseId: warehouseId || null,
             warehouseName: currentWarehouse ? currentWarehouse.name : 'Tous les entrepôts (Global)',
             totalRevenue,

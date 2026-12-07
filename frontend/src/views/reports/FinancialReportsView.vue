@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
 import { useCompanyStore } from '../../stores/company.store';
 import { reportService } from '../../services/admin-reports.service';
@@ -13,18 +13,29 @@ import AppPeriodNavigator from '../../components/common/AppPeriodNavigator.vue';
 
 const authStore = useAuthStore();
 const companyStore = useCompanyStore();
-const period = ref(new Date().toISOString().slice(0, 7)); // YYYY-MM
+const period = ref(new Date().toISOString().slice(0, 7)); // YYYY-MM fallback
 const activeRange = ref<ComputedPeriodRange | null>(null);
 const report = ref<FinancialReport | null>(null);
 const loading = ref(true);
+const errorMessage = ref<string | null>(null);
+let fetchSequence = 0;
 
 const printTimestamp = computed(() => formatDateTime(new Date(), false));
+const hasExpensesByCategory = computed(() => Object.keys(report.value?.expensesByCategory || {}).length > 0);
 
 onMounted(async () => {
   if (!activeRange.value) {
     await fetchReport();
   }
 });
+
+// Watch warehouse changes to refresh automatically
+watch(
+  () => authStore.activeWarehouseId,
+  async () => {
+    await fetchReport();
+  }
+);
 
 async function onPeriodChange(range: ComputedPeriodRange) {
   activeRange.value = range;
@@ -33,16 +44,29 @@ async function onPeriodChange(range: ComputedPeriodRange) {
 }
 
 async function fetchReport() {
+  const requestId = ++fetchSequence;
   loading.value = true;
+  errorMessage.value = null;
   try {
-    report.value = await reportService.getFinancialReport(
+    const rangeParams = activeRange.value
+      ? { startDate: activeRange.value.startDate, endDate: activeRange.value.endDate }
+      : { period: period.value };
+    const data = await reportService.getFinancialReport(
       authStore.activeWarehouseId || undefined,
-      period.value
+      rangeParams
     );
-  } catch (err) {
+    if (requestId === fetchSequence) {
+      report.value = data;
+    }
+  } catch (err: any) {
     console.error('Failed to load financial statement', err);
+    if (requestId === fetchSequence) {
+      errorMessage.value = err?.response?.data?.message || 'Impossible de charger le compte de résultat pour cette période.';
+    }
   } finally {
-    loading.value = false;
+    if (requestId === fetchSequence) {
+      loading.value = false;
+    }
   }
 }
 
@@ -62,7 +86,10 @@ function handleExportCsv() {
 
   const csv = BOM + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  downloadBlob(blob, `compte_de_resultat_${report.value.period || 'bilan'}.csv`);
+  const periodSlug = activeRange.value
+    ? `${activeRange.value.startDate}_${activeRange.value.endDate}`
+    : (report.value.period || 'bilan');
+  downloadBlob(blob, `compte_de_resultat_${periodSlug}.csv`);
 }
 
 function handlePrint() {
@@ -140,6 +167,10 @@ function handlePrint() {
         <AppSkeleton height="40px" :count="8" />
       </div>
 
+      <div v-else-if="errorMessage" class="statement-error">
+        {{ errorMessage }}
+      </div>
+
       <div v-else class="statement-body">
         <!-- 1. Revenue -->
         <div class="section-row header-row">
@@ -166,7 +197,9 @@ function handlePrint() {
         </div>
         <div class="line-row subtotal-row">
           <strong>MARGE BRUTE COMMERCIALE</strong>
-          <strong class="font-mono font-bold text-success">{{ formatCurrency(report?.grossProfit) }}</strong>
+          <strong :class="['font-mono', 'font-bold', (report?.grossProfit || 0) >= 0 ? 'text-success' : 'text-danger']">
+            {{ formatCurrency(report?.grossProfit) }}
+          </strong>
         </div>
 
         <!-- 3. Operating Expenses -->
@@ -177,6 +210,10 @@ function handlePrint() {
         <div v-for="(amount, category) in report?.expensesByCategory" :key="category" class="line-row">
           <span class="line-indent">Charges : {{ formatExpenseCategory(category as any) }}</span>
           <span class="font-mono text-muted">({{ formatCurrency(amount) }})</span>
+        </div>
+        <div v-if="!hasExpensesByCategory" class="line-row">
+          <span class="line-indent text-muted">Aucune charge d'exploitation sur la période</span>
+          <span class="font-mono text-muted">({{ formatCurrency(0) }})</span>
         </div>
         <div class="line-row subtotal-row">
           <span>Total des Charges d'Exploitation</span>
@@ -291,6 +328,16 @@ function handlePrint() {
 .statement-body {
   display: flex;
   flex-direction: column;
+}
+
+.statement-error {
+  padding: 16px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-danger-bg);
+  border: 1px solid var(--color-danger-border);
+  color: var(--color-danger);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .section-row {

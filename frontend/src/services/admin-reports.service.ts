@@ -167,10 +167,19 @@ export const reportService = {
     const response = await api.get<ApiResponse<Sale[]>>('/reports/sales', { params });
     return response.data.data;
   },
-  async getFinancialReport(warehouseId?: number, period?: string): Promise<FinancialReport> {
+  async getFinancialReport(
+    warehouseId?: number,
+    periodOrRange?: string | { period?: string; startDate?: string; endDate?: string }
+  ): Promise<FinancialReport> {
     const params: Record<string, string | number> = {};
     if (warehouseId) params.warehouseId = warehouseId;
-    if (period) params.period = period;
+    if (typeof periodOrRange === 'string') {
+      if (periodOrRange) params.period = periodOrRange;
+    } else if (periodOrRange) {
+      if (periodOrRange.startDate) params.startDate = periodOrRange.startDate;
+      if (periodOrRange.endDate) params.endDate = periodOrRange.endDate;
+      if (periodOrRange.period) params.period = periodOrRange.period;
+    }
     const response = await api.get<ApiResponse<FinancialReport>>('/reports/financial', { params });
     return response.data.data;
   }

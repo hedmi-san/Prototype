@@ -616,6 +616,8 @@ export interface FinancialReport {
   warehouseId: number | null;
   warehouseName: string;
   period: string;
+  startDate?: string;
+  endDate?: string;
   totalRevenue: number;
   costOfGoodsSold: number;
   grossProfit: number;
@@ -623,6 +625,7 @@ export interface FinancialReport {
   expensesByCategory: Record<string, number>;
   totalSalaries: number;
   netProfit: number;
+  marginPercentage?: number;
 }
 
 export interface AuditLog {
