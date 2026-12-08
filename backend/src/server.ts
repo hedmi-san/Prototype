@@ -1,9 +1,6 @@
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { ensureDatabaseExists } from './db/database.js';
 import { initSchema } from './db/schema.js';
 import { seedData } from './db/seed.js';
@@ -27,14 +24,7 @@ import factureRoutes from './routes/facture.routes.js';
 import companyRoutes from './routes/company.routes.js';
 
 const app = express();
-const PORT = Number(process.env.PORT) || 8080;
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const frontendDistPath = path.resolve(__dirname, '../../frontend/dist');
-const frontendIndexPath = path.join(frontendDistPath, 'index.html');
-const shouldServeFrontend =
-  process.env.SERVE_FRONTEND !== 'false' && fs.existsSync(frontendIndexPath);
+const PORT = Number(process.env.PORT) || 10000;
 
 app.set('trust proxy', 1);
 
@@ -61,23 +51,23 @@ const corsOptions: cors.CorsOptions = {
       return callback(null, true);
     }
 
-    // Allow wildcard if explicitly configured
-    if (customAllowedOrigins.includes('*')) {
-      return callback(null, true);
-    }
-
     // Direct match against known/configured origins
     if (allAllowedOrigins.includes(origin)) {
       return callback(null, true);
     }
 
-    // Dynamic pattern matching for Render, Vercel, Netlify, and Cloudflare Quick Tunnels
-    if (/^https:\/\/[a-zA-Z0-9-]+\.(onrender\.com|vercel\.app|netlify\.app|trycloudflare\.com)$/.test(origin)) {
+    // Dynamic pattern matching for all Render app subdomains (e.g. *.onrender.com)
+    if (/^https:\/\/[a-zA-Z0-9-]+\.onrender\.com$/.test(origin)) {
       return callback(null, true);
     }
 
     // Dynamic pattern matching for local development on any port
     if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      return callback(null, true);
+    }
+
+    // Dynamic pattern matching for Vercel or Netlify preview deployments
+    if (/^https:\/\/[a-zA-Z0-9-]+\.(vercel\.app|netlify\.app)$/.test(origin)) {
       return callback(null, true);
     }
 
@@ -114,28 +104,6 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 app.get(['/actuator/health', '/api/health', '/health'], (req: Request, res: Response) => {
   res.json({ status: 'UP', service: 'distributor-management-node', database: 'PostgreSQL', timestamp: new Date().toISOString() });
 });
-
-// Serve built Vue frontend (single-port deployment) when frontend/dist exists
-if (shouldServeFrontend) {
-  app.use(express.static(frontendDistPath, { index: false }));
-
-  // Handle direct browser navigation to SPA routes (e.g. /products, /sales, /clients/1)
-  // before non-/api backend aliases so refreshing the page renders the Vue app instead of JSON
-  app.get('*', (req: Request, res: Response, next: NextFunction) => {
-    const isApiOrHealth =
-      req.path === '/api' ||
-      req.path.startsWith('/api/') ||
-      req.path === '/health' ||
-      req.path.startsWith('/actuator/');
-    const acceptsHtml = Boolean(req.headers.accept && req.headers.accept.includes('text/html'));
-    const hasFileExtension = path.extname(req.path) !== '';
-
-    if (!isApiOrHealth && acceptsHtml && !hasFileExtension) {
-      return res.sendFile(frontendIndexPath);
-    }
-    return next();
-  });
-}
 
 // Mount Routes under both /api and without /api (universal matching)
 app.use('/api/auth', authRoutes);
@@ -197,12 +165,9 @@ app.use('/factures', factureRoutes);
 app.use('/api/company', companyRoutes);
 app.use('/company', companyRoutes);
 
-// 404 Fallback (serve SPA index.html for non-API GET requests when frontend is enabled)
+// 404 Fallback
 app.use((req: Request, res: Response) => {
-  if (shouldServeFrontend && req.method === 'GET' && !req.path.startsWith('/api/')) {
-    return res.sendFile(frontendIndexPath);
-  }
-  return res.status(404).json({
+  res.status(404).json({
     success: false,
     message: `Endpoint ${req.method} ${req.originalUrl} not found`,
     timestamp: new Date().toISOString(),
@@ -245,21 +210,12 @@ async function startServer() {
     await seedData();
     console.log('Database initialized and seeded successfully.');
 
-    const host = process.env.HOST?.trim();
-    const onListen = () => {
+    app.listen(PORT, '0.0.0.0', () => {
       console.log(`=======================================================`);
       console.log(` Multi-Warehouse Node.js API Server (PostgreSQL) running on port ${PORT}`);
-      console.log(` Frontend static serving: ${shouldServeFrontend ? `ENABLED (${frontendDistPath})` : 'DISABLED (build frontend to enable)'}`);
       console.log(` Health check: /actuator/health`);
       console.log(`=======================================================`);
-    };
-
-    if (host) {
-      app.listen(PORT, host, onListen);
-    } else {
-      // Omit host to bind dual-stack (IPv6 + IPv4) when available
-      app.listen(PORT, onListen);
-    }
+    });
   } catch (err) {
     console.error('Fatal error starting server:', err);
     process.exit(1);
