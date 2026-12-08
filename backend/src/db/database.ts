@@ -1,7 +1,11 @@
 import pg from 'pg';
 import dotenv from 'dotenv';
+import { fileURLToPath } from 'node:url';
 
 dotenv.config();
+// Also load Neon credentials written by `neon init` to the repo root (.env.local).
+// Missing file is ignored (e.g. on Vercel, where env vars come from the dashboard).
+dotenv.config({ path: fileURLToPath(new URL('../../../.env.local', import.meta.url)) });
 
 // Parse NUMERIC / DECIMAL (1700) as float so calculations return JS numbers
 pg.types.setTypeParser(1700, (val: string) => (val === null ? null : parseFloat(val)));
@@ -63,7 +67,7 @@ export const pool = connectionString
   ? new pg.Pool({
       connectionString,
       ssl: isLocalConnection ? false : { rejectUnauthorized: false },
-      max: 20,
+      max: process.env.VERCEL ? 3 : 20,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
     })
@@ -74,7 +78,7 @@ export const pool = connectionString
       password,
       database,
       ssl: isLocalConnection ? false : { rejectUnauthorized: false },
-      max: 20,
+      max: process.env.VERCEL ? 3 : 20,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
     });

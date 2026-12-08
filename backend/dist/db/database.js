@@ -1,6 +1,10 @@
 import pg from 'pg';
 import dotenv from 'dotenv';
+import { fileURLToPath } from 'node:url';
 dotenv.config();
+// Also load Neon credentials written by `neon init` to the repo root (.env.local).
+// Missing file is ignored (e.g. on Vercel, where env vars come from the dashboard).
+dotenv.config({ path: fileURLToPath(new URL('../../../.env.local', import.meta.url)) });
 // Parse NUMERIC / DECIMAL (1700) as float so calculations return JS numbers
 pg.types.setTypeParser(1700, (val) => (val === null ? null : parseFloat(val)));
 // Parse BIGINT (20) as integer
@@ -13,16 +17,8 @@ const database = process.env.PGDATABASE || 'distributor_db';
 const rawConnectionString = process.env.DATABASE_URL || process.env.INTERNAL_DATABASE_URL || process.env.POSTGRES_URL;
 const connectionString = rawConnectionString ? rawConnectionString.trim() : undefined;
 const isLocalConnection = !connectionString
-    ? (host === 'localhost' || host === '127.0.0.1' || host === '::1')
-    : (connectionString.includes('localhost') || connectionString.includes('127.0.0.1') || connectionString.includes('[::1]'));
-const sslEnv = process.env.PGSSL?.trim().toLowerCase();
-const sslConfig = sslEnv === 'true' || sslEnv === '1'
-    ? { rejectUnauthorized: false }
-    : sslEnv === 'false' || sslEnv === '0'
-        ? false
-        : isLocalConnection
-            ? false
-            : { rejectUnauthorized: false };
+    ? (host === 'localhost' || host === '127.0.0.1')
+    : (connectionString.includes('localhost') || connectionString.includes('127.0.0.1'));
 /**
  * Ensure target database exists; if not, create it via admin connection
  */
@@ -37,7 +33,7 @@ export async function ensureDatabaseExists() {
         user,
         password,
         database: 'postgres',
-        ssl: sslConfig,
+        ssl: isLocalConnection ? false : { rejectUnauthorized: false },
     });
     try {
         await adminClient.connect();
@@ -62,8 +58,8 @@ export async function ensureDatabaseExists() {
 export const pool = connectionString
     ? new pg.Pool({
         connectionString,
-        ssl: sslConfig,
-        max: 20,
+        ssl: isLocalConnection ? false : { rejectUnauthorized: false },
+        max: process.env.VERCEL ? 3 : 20,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 10000,
     })
@@ -73,8 +69,8 @@ export const pool = connectionString
         user,
         password,
         database,
-        ssl: sslConfig,
-        max: 20,
+        ssl: isLocalConnection ? false : { rejectUnauthorized: false },
+        max: process.env.VERCEL ? 3 : 20,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 10000,
     });
