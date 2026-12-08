@@ -15,8 +15,6 @@ function resolveJwtSecret(): string {
   return secret;
 }
 
-const JWT_SECRET = resolveJwtSecret();
-
 export interface AuthRequest extends Request {
   user?: UserContext;
 }
@@ -31,7 +29,7 @@ export function generateToken(user: UserContext): string {
       warehouseId: user.warehouseId,
       warehouseName: user.warehouseName,
     },
-    JWT_SECRET,
+    resolveJwtSecret(),
     { expiresIn: '24h' }
   );
 }
@@ -45,7 +43,7 @@ export function authenticate(req: AuthRequest, res: Response, next: NextFunction
 
   const token = authHeader.split(' ')[1];
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as UserContext;
+    const decoded = jwt.verify(token, resolveJwtSecret()) as UserContext;
     req.user = decoded;
     next();
   } catch (err) {

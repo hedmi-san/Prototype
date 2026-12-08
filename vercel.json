@@ -2,11 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm ci --prefix backend --include=dev && npm ci --prefix frontend --include=dev",
-  "buildCommand": "npm run build --prefix backend && npm run build --prefix frontend",
+  "buildCommand": "npm run build:vercel --prefix backend && npm run build --prefix frontend",
   "outputDirectory": "frontend/dist",
   "functions": {
-    "api/index.mjs": {
-      "includeFiles": "backend/dist/**"
+    "api/index.js": {
+      "includeFiles": "backend/dist/vercel-bundle.cjs"
     }
   },
   "rewrites": [

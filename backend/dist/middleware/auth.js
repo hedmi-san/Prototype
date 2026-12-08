@@ -11,7 +11,6 @@ function resolveJwtSecret() {
     }
     return secret;
 }
-const JWT_SECRET = resolveJwtSecret();
 export function generateToken(user) {
     return jwt.sign({
         id: user.id,
@@ -20,7 +19,7 @@ export function generateToken(user) {
         role: user.role,
         warehouseId: user.warehouseId,
         warehouseName: user.warehouseName,
-    }, JWT_SECRET, { expiresIn: '24h' });
+    }, resolveJwtSecret(), { expiresIn: '24h' });
 }
 export function authenticate(req, res, next) {
     const authHeader = req.headers.authorization;
@@ -30,7 +29,7 @@ export function authenticate(req, res, next) {
     }
     const token = authHeader.split(' ')[1];
     try {
-        const decoded = jwt.verify(token, JWT_SECRET);
+        const decoded = jwt.verify(token, resolveJwtSecret());
         req.user = decoded;
         next();
     }

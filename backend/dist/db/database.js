@@ -1,10 +1,12 @@
 import pg from 'pg';
 import dotenv from 'dotenv';
-import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 dotenv.config();
-// Also load Neon credentials written by `neon init` to the repo root (.env.local).
-// Missing file is ignored (e.g. on Vercel, where env vars come from the dashboard).
-dotenv.config({ path: fileURLToPath(new URL('../../../.env.local', import.meta.url)) });
+// Also load Neon credentials written by `neon init` to the repo root (.env.local) in local dev.
+if (!process.env.VERCEL) {
+    dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
+    dotenv.config({ path: path.resolve(process.cwd(), '..', '.env.local') });
+}
 // Parse NUMERIC / DECIMAL (1700) as float so calculations return JS numbers
 pg.types.setTypeParser(1700, (val) => (val === null ? null : parseFloat(val)));
 // Parse BIGINT (20) as integer
