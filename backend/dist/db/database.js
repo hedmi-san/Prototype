@@ -17,7 +17,26 @@ const user = process.env.PGUSER || 'postgres';
 const password = process.env.PGPASSWORD || 'root';
 const database = process.env.PGDATABASE || 'distributor_db';
 const rawConnectionString = process.env.DATABASE_URL || process.env.INTERNAL_DATABASE_URL || process.env.POSTGRES_URL;
-const connectionString = rawConnectionString ? rawConnectionString.trim() : undefined;
+function normalizeConnectionString(raw) {
+    if (!raw)
+        return undefined;
+    const trimmed = raw.trim();
+    if (!trimmed)
+        return undefined;
+    try {
+        const parsed = new URL(trimmed);
+        const sslmode = parsed.searchParams.get('sslmode');
+        if (sslmode && ['prefer', 'require', 'verify-ca'].includes(sslmode) && !parsed.searchParams.has('uselibpqcompat')) {
+            parsed.searchParams.set('sslmode', 'verify-full');
+            return parsed.toString();
+        }
+    }
+    catch {
+        // Keep original if URL parsing fails
+    }
+    return trimmed;
+}
+const connectionString = normalizeConnectionString(rawConnectionString);
 const isLocalConnection = !connectionString
     ? (host === 'localhost' || host === '127.0.0.1')
     : (connectionString.includes('localhost') || connectionString.includes('127.0.0.1'));
@@ -57,10 +76,11 @@ export async function ensureDatabaseExists() {
         catch { }
     }
 }
+const hasExplicitSslMode = Boolean(connectionString && /[?&]sslmode=/i.test(connectionString));
 export const pool = connectionString
     ? new pg.Pool({
         connectionString,
-        ssl: isLocalConnection ? false : { rejectUnauthorized: false },
+        ...(hasExplicitSslMode ? {} : { ssl: isLocalConnection ? false : { rejectUnauthorized: false } }),
         max: process.env.VERCEL ? 3 : 20,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 10000,

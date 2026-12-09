@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "build:vercel": "esbuild src/vercel.ts --bundle --platform=node --target=node20 --format=cjs --external:pg-native --outfile=dist/vercel-bundle.cjs",
+    "build:vercel": "esbuild src/vercel.ts --bundle --minify --platform=node --target=node20 --format=cjs --external:pg-native --outfile=dist/vercel-bundle.cjs",
     "start": "node dist/server.js"
   },
   "dependencies": {
