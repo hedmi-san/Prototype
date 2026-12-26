@@ -3,7 +3,6 @@ import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { ClientDetail, StatementOfAccount, Sale, ClientPayment, ClientRefund } from '../../types';
 import { clientService, type StatementQueryParams } from '../../services/client.service';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import { useAuthStore } from '../../stores/auth.store';
 import { useCompanyStore } from '../../stores/company.store';
 import { formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
@@ -18,7 +17,6 @@ import RefundDocument from '../../components/clients/RefundDocument.vue';
 
 const route = useRoute();
 const router = useRouter();
-const warehouseStore = useWarehouseStore();
 const authStore = useAuthStore();
 const companyStore = useCompanyStore();
 
@@ -33,7 +31,6 @@ const loading = ref(true);
 const loadingTab = ref(false);
 
 // Statement Filters & Pagination
-const filterWarehouseId = ref<number | undefined>(undefined);
 const filterStartDate = ref<string>('');
 const filterEndDate = ref<string>('');
 const statementPage = ref(1);
@@ -65,17 +62,13 @@ const selectedRefund = ref<ClientRefund | null>(null);
 const adjustAmount = ref<number>(0);
 const adjustDirection = ref<'DEBIT' | 'CREDIT'>('DEBIT');
 const adjustDescription = ref('');
-const adjustWarehouseId = ref<number>(authStore.activeWarehouseId || warehouseStore.warehouses[0]?.id || 1);
 const adjustSubmitting = ref(false);
 const adjustError = ref('');
 
 const printTimestamp = computed(() => formatDateTime(new Date(), false));
 
 onMounted(async () => {
-  await Promise.all([
-    warehouseStore.fetchWarehouses(),
-    loadClientData(),
-  ]);
+  await loadClientData();
 });
 
 watch(activeTab, async (newTab) => {
@@ -121,7 +114,6 @@ async function loadClientData() {
 
 async function fetchStatementData() {
   const params: StatementQueryParams = {
-    warehouseId: filterWarehouseId.value || undefined,
     startDate: filterStartDate.value || undefined,
     endDate: filterEndDate.value || undefined,
     page: statementPage.value,
@@ -147,7 +139,6 @@ function handleStatementFilterChange() {
 }
 
 function resetStatementFilters() {
-  filterWarehouseId.value = undefined;
   if (client.value) {
     const dates = getDefaultDateStrings(Boolean(client.value.isDefault));
     filterStartDate.value = dates.start;
@@ -210,7 +201,6 @@ function goToSalesJournal() {
 async function exportCsv() {
   if (!client.value) return;
   const params: StatementQueryParams = {
-    warehouseId: filterWarehouseId.value || undefined,
     startDate: filterStartDate.value || undefined,
     endDate: filterEndDate.value || undefined,
   };
@@ -268,7 +258,6 @@ async function submitAdjustment() {
       amount: Number(adjustAmount.value),
       direction: adjustDirection.value,
       description: adjustDescription.value.trim(),
-      warehouseId: adjustWarehouseId.value,
     });
     showAdjustmentModal.value = false;
     adjustAmount.value = 0;
@@ -333,7 +322,7 @@ async function submitAdjustment() {
 
       <div class="profile-actions">
         <AppButton
-          v-if="!client?.isDefault && (authStore.isAdmin || authStore.isSuperManager)"
+          v-if="!client?.isDefault && (authStore.isAdmin || authStore.isManager)"
           variant="ghost"
           size="sm"
           @click="showAdjustmentModal = true"
@@ -489,16 +478,6 @@ async function submitAdjustment() {
       <!-- Filter Bar -->
       <div class="statement-filter-bar no-print">
         <div class="filter-group">
-          <label>Dépôt / Entrepôt</label>
-          <select v-model="filterWarehouseId" class="filter-select" @change="handleStatementFilterChange">
-            <option :value="undefined">Tous les Dépôts (Global)</option>
-            <option v-for="w in warehouseStore.warehouses" :key="w.id" :value="w.id">
-              {{ w.name }} ({{ w.code }})
-            </option>
-          </select>
-        </div>
-
-        <div class="filter-group">
           <label>Date Début</label>
           <input v-model="filterStartDate" type="date" class="filter-input" @change="handleStatementFilterChange" />
         </div>
@@ -545,7 +524,6 @@ async function submitAdjustment() {
             <thead>
               <tr>
                 <th>Date</th>
-                <th>Dépôt</th>
                 <th>Type</th>
                 <th>Réf. / Pièce</th>
                 <th>Libellé / Description</th>
@@ -557,7 +535,7 @@ async function submitAdjustment() {
             <tbody>
               <!-- Opening Balance Row if filterStartDate was set -->
               <tr v-if="filterStartDate" class="opening-row">
-                <td colspan="5">
+                <td colspan="4">
                   <strong>Solde Antérieur au {{ formatDate(filterStartDate) }}</strong>
                 </td>
                 <td class="text-right">-</td>
@@ -569,7 +547,6 @@ async function submitAdjustment() {
 
               <tr v-for="t in statement.transactions" :key="t.id">
                 <td>{{ formatDate(t.transactionDate) }}</td>
-                <td>{{ t.warehouseName || t.warehouseCode || 'Dépôt' }}</td>
                 <td>
                   <span :class="['tx-badge', t.type.toLowerCase()]">
                     {{ t.type === 'INVOICE' ? 'Vente' : t.type === 'PAYMENT' ? 'Versement' : t.type === 'CREDIT_NOTE' ? 'Avoir' : t.type === 'OPENING_BALANCE' ? 'Solde Init' : t.type === 'REFUND' ? 'Remboursement' : 'Ajustement' }}
@@ -608,7 +585,7 @@ async function submitAdjustment() {
             </tbody>
             <tfoot>
               <tr class="summary-footer-row">
-                <td colspan="5" class="text-right font-bold">Totaux Mouvements Période :</td>
+                <td colspan="4" class="text-right font-bold">Totaux Mouvements Période :</td>
                 <td class="text-right font-bold font-mono">{{ formatCurrency(statement.totalDebit) }}</td>
                 <td class="text-right font-bold font-mono text-success">{{ formatCurrency(statement.totalCredit) }}</td>
                 <td class="text-right font-bold font-mono" :class="statement.closingBalance > 0 ? 'text-danger' : (statement.closingBalance < 0 ? 'text-success' : '')">
@@ -647,7 +624,6 @@ async function submitAdjustment() {
               <tr>
                 <th>N° Facture</th>
                 <th>Date</th>
-                <th>Dépôt</th>
                 <th class="text-right">Montant Total</th>
                 <th class="text-right">Montant Payé</th>
                 <th class="text-right">Reste Dû</th>
@@ -659,7 +635,6 @@ async function submitAdjustment() {
               <tr v-for="inv in invoices" :key="inv.id">
                 <td><strong>{{ inv.invoiceNumber }}</strong></td>
                 <td>{{ formatDate(inv.saleDate) }}</td>
-                <td>{{ inv.warehouseName }}</td>
                 <td class="text-right font-mono">{{ formatCurrency(inv.totalAmount) }}</td>
                 <td class="text-right font-mono text-success">
                   <div>{{ formatCurrency(inv.paidAmount || 0) }}</div>
@@ -713,7 +688,6 @@ async function submitAdjustment() {
               <tr>
                 <th>N° Versement</th>
                 <th>Date</th>
-                <th>Dépôt</th>
                 <th>Mode</th>
                 <th>Réf. Pièce</th>
                 <th class="text-right">Montant</th>
@@ -725,7 +699,6 @@ async function submitAdjustment() {
               <tr v-for="p in payments" :key="p.id">
                 <td><strong class="text-success">{{ p.paymentNumber }}</strong></td>
                 <td>{{ formatDate(p.paymentDate) }}</td>
-                <td>{{ p.warehouseName }}</td>
                 <td>
                   <span class="payment-method-tag">
                     {{ p.paymentMethod === 'CHECK' ? 'Chèque' : p.paymentMethod === 'BANK_TRANSFER' ? 'Virement' : p.paymentMethod === 'CARD' ? 'Carte' : 'Espèces' }}
@@ -802,15 +775,6 @@ async function submitAdjustment() {
             placeholder="0.00"
             class="form-input"
           />
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Dépôt d'affectation</label>
-          <select v-model="adjustWarehouseId" class="form-select">
-            <option v-for="w in warehouseStore.warehouses" :key="w.id" :value="w.id">
-              {{ w.name }}
-            </option>
-          </select>
         </div>
 
         <div class="form-group">

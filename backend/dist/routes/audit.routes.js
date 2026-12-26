@@ -1,12 +1,10 @@
 import { Router } from 'express';
 import { query } from '../db/database.js';
 import { sendSuccess, sendError } from '../common/response.js';
-import { authenticate, requireRole, enforceWarehouseScope } from '../middleware/auth.js';
+import { authenticate, requireRole } from '../middleware/auth.js';
 const router = Router();
-router.get('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'), async (req, res) => {
+router.get('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res) => {
     try {
-        const requestedWarehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
-        const warehouseId = enforceWarehouseScope(req.user, requestedWarehouseId);
         const startDate = req.query.startDate;
         const endDate = req.query.endDate;
         const action = req.query.action;
@@ -17,14 +15,9 @@ router.get('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'), 
         let baseFromWhere = `
       FROM audit_logs a
       LEFT JOIN users u ON a.user_id = u.id
-      LEFT JOIN warehouses w ON a.warehouse_id = w.id
     `;
         const params = [];
         const whereClauses = [];
-        if (warehouseId) {
-            params.push(warehouseId);
-            whereClauses.push(`a.warehouse_id = $${params.length}`);
-        }
         if (action) {
             params.push(action);
             whereClauses.push(`a.action = $${params.length}`);
@@ -45,10 +38,9 @@ router.get('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'), 
             const p3 = params.length + 3;
             const p4 = params.length + 4;
             const p5 = params.length + 5;
-            const p6 = params.length + 6;
-            whereClauses.push(`(u.username ILIKE $${p1} OR u.full_name ILIKE $${p2} OR a.action ILIKE $${p3} OR a.entity_type ILIKE $${p4} OR a.description ILIKE $${p5} OR w.name ILIKE $${p6})`);
+            whereClauses.push(`(u.username ILIKE $${p1} OR u.full_name ILIKE $${p2} OR a.action ILIKE $${p3} OR a.entity_type ILIKE $${p4} OR a.description ILIKE $${p5})`);
             const searchPattern = `%${search}%`;
-            params.push(searchPattern, searchPattern, searchPattern, searchPattern, searchPattern, searchPattern);
+            params.push(searchPattern, searchPattern, searchPattern, searchPattern, searchPattern);
         }
         if (whereClauses.length > 0) {
             baseFromWhere += ' WHERE ' + whereClauses.join(' AND ');
@@ -61,7 +53,6 @@ router.get('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'), 
         const offsetIdx = selectParams.length;
         const selectQuery = `
       SELECT a.id, a.user_id, u.username, u.full_name as user_full_name,
-             a.warehouse_id, w.name as warehouse_name,
              a.action, a.entity_type, a.entity_id,
              a.old_values, a.new_values, a.description,
              a.ip_address, a.created_at
@@ -75,8 +66,6 @@ router.get('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'), 
             userId: l.user_id,
             username: l.username || 'SYSTEM',
             userFullName: l.user_full_name || 'System Automated',
-            warehouseId: l.warehouse_id,
-            warehouseName: l.warehouse_name,
             action: l.action,
             entityType: l.entity_type,
             entityId: l.entity_id,
@@ -98,8 +87,7 @@ router.get('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'), 
         });
     }
     catch (err) {
-        const isAccessDenied = err.message?.includes('Access denied');
-        return sendError(res, err.message, isAccessDenied ? 403 : 500);
+        return sendError(res, err.message, 500);
     }
 });
 export default router;

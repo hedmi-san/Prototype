@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { query, runTransaction } from '../db/database.js';
 import { sendSuccess, sendError } from '../common/response.js';
 import { generateCsv, sendCsv, CsvColumn } from '../common/csv.js';
-import { authenticate, requireRole, AuthRequest, logAudit, validateWarehouseScope, enforceWarehouseScope } from '../middleware/auth.js';
+import { authenticate, requireRole, AuthRequest, logAudit } from '../middleware/auth.js';
 import { analyzeClientImports, RawImportRow } from '../services/client-import.service.js';
 
 const router = Router();
@@ -34,7 +34,7 @@ function mapClientRow(c: any) {
 router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const search = (req.query.search as string | undefined)?.trim();
-    const balanceFilter = req.query.balanceFilter as string | undefined; // 'debtors', 'advance', 'settled'
+    const balanceFilter = req.query.balanceFilter as string | undefined;
     const activeOnly = req.query.activeOnly === 'true' || req.query.activeOnly === undefined;
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 50));
@@ -68,10 +68,8 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
     }
 
     const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-
     const skipKpis = req.query.skipKpis === 'true';
 
-    // Summary KPIs (only computed when not skipping)
     let kpis = undefined;
     if (!skipKpis) {
       const kpiRes = await query(`
@@ -92,11 +90,9 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
       };
     }
 
-    // Total count for current query
     const countRes = await query(`SELECT COUNT(*) as cnt FROM clients ${whereSql}`, params);
     const total = Number(countRes.rows[0]?.cnt || 0);
 
-    // Fetch paginated clients
     const selectParams = [...params, limit, offset];
     const limitIdx = selectParams.length - 1;
     const offsetIdx = selectParams.length;
@@ -159,7 +155,6 @@ router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
       return sendError(res, `Client not found with id ${id}`, 404);
     }
 
-    // Stats
     const statsRes = await query(`
       SELECT
         COUNT(s.id) as sales_count,
@@ -189,7 +184,7 @@ router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
 // POST /api/clients - Create new client
 router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    const { code, name, phone, email, address, rc, nif, art, activite, nis, numFiscal, openingBalance, warehouseId } = req.body;
+    const { code, name, phone, email, address, rc, nif, art, activite, nis, numFiscal, openingBalance } = req.body;
     if (!name || typeof name !== 'string' || !name.trim()) {
       return sendError(res, 'Le nom du client est obligatoire', 400);
     }
@@ -197,7 +192,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
       return sendError(res, 'Le Registre de Commerce (RC) est obligatoire', 400);
     }
     if (!art || typeof art !== 'string' || !art.trim()) {
-      return sendError(res, 'Le Numéro d\'Article d\'imposition (ART) est obligatoire', 400);
+      return sendError(res, "Le Numéro d'Article d'imposition (ART) est obligatoire", 400);
     }
 
     const cleanRc = rc.trim();
@@ -206,9 +201,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
     const cleanActivite = activite ? String(activite).trim() : null;
     const cleanNis = nis ? String(nis).trim() : null;
     const cleanNumFiscal = numFiscal ? String(numFiscal).trim() : null;
-
     const opBal = Number(openingBalance) || 0.0;
-    const targetWhId = warehouseId || req.user?.warehouseId || 1;
 
     const result = await runTransaction(async (dbClient) => {
       let clientCode = code ? code.trim() : '';
@@ -232,10 +225,10 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
           const credit = opBal < 0 ? Math.abs(opBal) : 0;
           await dbClient.query(`
             INSERT INTO client_transactions (
-              client_id, warehouse_id, type, reference_type, reference_id,
+              client_id, type, reference_type, reference_id,
               debit, credit, running_balance, description, transaction_date, created_by, created_at
-            ) VALUES ($1, $2, 'OPENING_BALANCE', 'CLIENT', $1, $3, $4, $5, 'Solde d''ouverture initial', NOW(), $6, NOW())
-          `, [newClient.id, targetWhId, debit, credit, opBal, req.user?.id || 1]);
+            ) VALUES ($1, 'OPENING_BALANCE', 'CLIENT', $1, $2, $3, $4, 'Solde d''ouverture initial', NOW(), $5, NOW())
+          `, [newClient.id, debit, credit, opBal, req.user?.id || 1]);
         }
 
         return newClient;
@@ -250,7 +243,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
             code, name, phone, email, address, rc, nif, art, activite, nis, num_fiscal,
             opening_balance, current_balance, is_default, active
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, FALSE, TRUE)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, FALSE, TRUE)
           RETURNING *
         `, [clientCode, name.trim(), phone || '', email || '', address || '', cleanRc, cleanNif, cleanArt, cleanActivite, cleanNis, cleanNumFiscal, opBal]);
         const newClient = insertRes.rows[0];
@@ -260,10 +253,10 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
           const credit = opBal < 0 ? Math.abs(opBal) : 0;
           await dbClient.query(`
             INSERT INTO client_transactions (
-              client_id, warehouse_id, type, reference_type, reference_id,
+              client_id, type, reference_type, reference_id,
               debit, credit, running_balance, description, transaction_date, created_by, created_at
-            ) VALUES ($1, $2, 'OPENING_BALANCE', 'CLIENT', $1, $3, $4, $5, 'Solde d''ouverture initial', NOW(), $6, NOW())
-          `, [newClient.id, targetWhId, debit, credit, opBal, req.user?.id || 1]);
+            ) VALUES ($1, 'OPENING_BALANCE', 'CLIENT', $1, $2, $3, $4, 'Solde d''ouverture initial', NOW(), $5, NOW())
+          `, [newClient.id, debit, credit, opBal, req.user?.id || 1]);
         }
 
         return newClient;
@@ -347,7 +340,6 @@ function getDefaultDateRange(isDefaultClient: boolean, reqStartDate?: string, re
 router.get('/:id/statement', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const id = Number(req.params.id);
-    const warehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
     const offset = (page - 1) * limit;
@@ -364,30 +356,18 @@ router.get('/:id/statement', authenticate, async (req: AuthRequest, res: Respons
       req.query.endDate as string
     );
 
-    // 1. Calculate Period Opening Balance (transactions before startDate)
     let periodOpeningBalance = 0;
     if (startDate) {
-      const priorParams: any[] = [id, `${startDate} 00:00:00`];
-      let priorSql = `
+      const priorRes = await query(`
         SELECT COALESCE(SUM(debit) - SUM(credit), 0) as prior_balance
         FROM client_transactions
         WHERE client_id = $1 AND transaction_date < $2
-      `;
-      if (warehouseId) {
-        priorParams.push(warehouseId);
-        priorSql += ` AND warehouse_id = $3`;
-      }
-      const priorRes = await query(priorSql, priorParams);
+      `, [id, `${startDate} 00:00:00`]);
       periodOpeningBalance = Number(priorRes.rows[0]?.prior_balance || 0);
     }
 
-    // 2. Count period records and total period debit / credit
     const periodFilterParams: any[] = [id, `${startDate} 00:00:00`, `${endDate} 23:59:59`];
-    let periodWhere = 't.client_id = $1 AND t.transaction_date >= $2 AND t.transaction_date <= $3';
-    if (warehouseId) {
-      periodFilterParams.push(warehouseId);
-      periodWhere += ` AND t.warehouse_id = $4`;
-    }
+    const periodWhere = 't.client_id = $1 AND t.transaction_date >= $2 AND t.transaction_date <= $3';
 
     const periodTotalsRes = await query(`
       SELECT
@@ -403,7 +383,6 @@ router.get('/:id/statement', authenticate, async (req: AuthRequest, res: Respons
     const totalCredit = Number(periodTotalsRes.rows[0]?.period_credit || 0);
     const closingBalance = periodOpeningBalance + totalDebit - totalCredit;
 
-    // 3. Compute starting balance for current page offset
     let pageStartingRunning = periodOpeningBalance;
     if (offset > 0 && totalRecords > 0) {
       const offsetParams = [...periodFilterParams, offset];
@@ -421,15 +400,13 @@ router.get('/:id/statement', authenticate, async (req: AuthRequest, res: Respons
       pageStartingRunning += Number(offsetRes.rows[0]?.offset_net || 0);
     }
 
-    // 4. Fetch paginated slice of transactions
     const sliceParams = [...periodFilterParams, limit, offset];
     const limitIdx = sliceParams.length - 1;
     const offsetIdx = sliceParams.length;
 
     const txSql = `
-      SELECT t.*, w.name as warehouse_name, w.code as warehouse_code, u.full_name as created_by_name
+      SELECT t.*, u.full_name as created_by_name
       FROM client_transactions t
-      JOIN warehouses w ON t.warehouse_id = w.id
       JOIN users u ON t.created_by = u.id
       WHERE ${periodWhere}
       ORDER BY t.transaction_date ASC, t.id ASC
@@ -447,9 +424,6 @@ router.get('/:id/statement', authenticate, async (req: AuthRequest, res: Respons
       return {
         id: row.id,
         clientId: row.client_id,
-        warehouseId: row.warehouse_id,
-        warehouseName: row.warehouse_name,
-        warehouseCode: row.warehouse_code,
         type: row.type,
         referenceType: row.reference_type,
         referenceId: row.reference_id,
@@ -468,7 +442,6 @@ router.get('/:id/statement', authenticate, async (req: AuthRequest, res: Respons
     return sendSuccess(res, {
       client: mapClientRow(client),
       filter: {
-        warehouseId: warehouseId || null,
         startDate: startDate || null,
         endDate: endDate || null,
       },
@@ -494,7 +467,6 @@ router.get('/:id/statement', authenticate, async (req: AuthRequest, res: Respons
 router.get('/:id/statement/csv', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const id = Number(req.params.id);
-    const warehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
 
     const clientRes = await query('SELECT * FROM clients WHERE id = $1', [id]);
     const client = clientRes.rows[0];
@@ -510,36 +482,20 @@ router.get('/:id/statement/csv', authenticate, async (req: AuthRequest, res: Res
 
     let periodOpeningBalance = 0;
     if (startDate) {
-      const priorParams: any[] = [id, `${startDate} 00:00:00`];
-      let priorSql = `
+      const priorRes = await query(`
         SELECT COALESCE(SUM(debit) - SUM(credit), 0) as prior_balance
         FROM client_transactions
         WHERE client_id = $1 AND transaction_date < $2
-      `;
-      if (warehouseId) {
-        priorParams.push(warehouseId);
-        priorSql += ` AND warehouse_id = $3`;
-      }
-      const priorRes = await query(priorSql, priorParams);
+      `, [id, `${startDate} 00:00:00`]);
       periodOpeningBalance = Number(priorRes.rows[0]?.prior_balance || 0);
     }
 
-    const txParams: any[] = [id, `${startDate} 00:00:00`, `${endDate} 23:59:59`];
-    let txWhere = 't.client_id = $1 AND t.transaction_date >= $2 AND t.transaction_date <= $3';
-    if (warehouseId) {
-      txParams.push(warehouseId);
-      txWhere += ` AND t.warehouse_id = $4`;
-    }
-
-    const txSql = `
-      SELECT t.*, w.name as warehouse_name
+    const txRes = await query(`
+      SELECT t.*
       FROM client_transactions t
-      JOIN warehouses w ON t.warehouse_id = w.id
-      WHERE ${txWhere}
+      WHERE t.client_id = $1 AND t.transaction_date >= $2 AND t.transaction_date <= $3
       ORDER BY t.transaction_date ASC, t.id ASC
-    `;
-
-    const txRes = await query(txSql, txParams);
+    `, [id, `${startDate} 00:00:00`, `${endDate} 23:59:59`]);
 
     let currentBalance = periodOpeningBalance;
     const rows = txRes.rows.map((row) => {
@@ -548,7 +504,6 @@ router.get('/:id/statement/csv', authenticate, async (req: AuthRequest, res: Res
       currentBalance = currentBalance + debit - credit;
       return {
         date: new Date(row.transaction_date).toISOString().split('T')[0],
-        warehouse: row.warehouse_name,
         type: row.type,
         reference: row.reference_type ? `${row.reference_type} #${row.reference_id || ''}` : '',
         description: row.description,
@@ -560,7 +515,6 @@ router.get('/:id/statement/csv', authenticate, async (req: AuthRequest, res: Res
 
     const columns: CsvColumn[] = [
       { header: 'Date', key: 'date' },
-      { header: 'Dépôt', key: 'warehouse' },
       { header: 'Type', key: 'type' },
       { header: 'Référence', key: 'reference' },
       { header: 'Libellé', key: 'description' },
@@ -610,11 +564,10 @@ router.get('/:id/invoices', authenticate, async (req: AuthRequest, res: Response
     const offsetIdx = selectParams.length;
 
     const salesRes = await query(`
-      SELECT s.id, s.invoice_number, s.warehouse_id, w.name as warehouse_name,
+      SELECT s.id, s.invoice_number,
              s.total_amount, s.paid_amount, s.advance_deducted, s.payment_status, s.status,
              COALESCE(s.sale_date, s.created_at) as sale_date, s.created_at
       FROM sales s
-      JOIN warehouses w ON s.warehouse_id = w.id
       WHERE ${whereSql}
       ORDER BY COALESCE(s.sale_date, s.created_at) DESC, s.id DESC
       LIMIT $${limitIdx} OFFSET $${offsetIdx}
@@ -623,8 +576,6 @@ router.get('/:id/invoices', authenticate, async (req: AuthRequest, res: Response
     const items = salesRes.rows.map((s) => ({
       id: s.id,
       invoiceNumber: s.invoice_number,
-      warehouseId: s.warehouse_id,
-      warehouseName: s.warehouse_name,
       totalAmount: Number(s.total_amount),
       paidAmount: Number(s.paid_amount || 0),
       advanceDeducted: Number(s.advance_deducted || 0),
@@ -681,9 +632,8 @@ router.get('/:id/payments', authenticate, async (req: AuthRequest, res: Response
     const offsetIdx = selectParams.length;
 
     const paymentsRes = await query(`
-      SELECT cp.*, w.name as warehouse_name, u.full_name as created_by_name
+      SELECT cp.*, u.full_name as created_by_name
       FROM client_payments cp
-      JOIN warehouses w ON cp.warehouse_id = w.id
       JOIN users u ON cp.created_by = u.id
       WHERE ${whereSql}
       ORDER BY cp.payment_date DESC, cp.id DESC
@@ -719,8 +669,6 @@ router.get('/:id/payments', authenticate, async (req: AuthRequest, res: Response
       id: p.id,
       paymentNumber: p.payment_number,
       clientId: p.client_id,
-      warehouseId: p.warehouse_id,
-      warehouseName: p.warehouse_name,
       amount: Number(p.amount),
       paymentMethod: p.payment_method,
       referenceNumber: p.reference_number || '',
@@ -747,11 +695,11 @@ router.get('/:id/payments', authenticate, async (req: AuthRequest, res: Response
   }
 });
 
-// POST /api/clients/:id/adjustment - Manual balance adjustment (Admin / Super Manager only)
-router.post('/:id/adjustment', authenticate, requireRole('ADMIN', 'SUPER_MANAGER'), async (req: AuthRequest, res: Response) => {
+// POST /api/clients/:id/adjustment - Manual balance adjustment (Admin / Manager)
+router.post('/:id/adjustment', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     const id = Number(req.params.id);
-    const { amount, direction, description, warehouseId } = req.body;
+    const { amount, direction, description } = req.body;
     const numAmount = Number(amount);
     if (!numAmount || isNaN(numAmount) || numAmount <= 0) {
       return sendError(res, "Le montant de l'ajustement doit être strictement positif", 400);
@@ -762,8 +710,6 @@ router.post('/:id/adjustment', authenticate, requireRole('ADMIN', 'SUPER_MANAGER
     if (!description || typeof description !== 'string' || !description.trim()) {
       return sendError(res, 'Un motif détaillé est obligatoire pour tout ajustement de solde', 400);
     }
-
-    const targetWhId = warehouseId || req.user?.warehouseId || 1;
 
     const result = await runTransaction(async (client) => {
       const lockRes = await client.query('SELECT id, name, code, current_balance, is_default FROM clients WHERE id = $1 FOR UPDATE', [id]);
@@ -782,11 +728,11 @@ router.post('/:id/adjustment', authenticate, requireRole('ADMIN', 'SUPER_MANAGER
 
       const txRes = await client.query(`
         INSERT INTO client_transactions (
-          client_id, warehouse_id, type, reference_type, reference_id,
+          client_id, type, reference_type, reference_id,
           debit, credit, running_balance, description, transaction_date, created_by, created_at
-        ) VALUES ($1, $2, 'ADJUSTMENT', 'MANUAL_ADJUSTMENT', NULL, $3, $4, $5, $6, NOW(), $7, NOW())
+        ) VALUES ($1, 'ADJUSTMENT', 'MANUAL_ADJUSTMENT', NULL, $2, $3, $4, $5, NOW(), $6, NOW())
         RETURNING id
-      `, [id, targetWhId, debit, credit, newBal, description.trim(), req.user?.id || 1]);
+      `, [id, debit, credit, newBal, description.trim(), req.user?.id || 1]);
 
       await client.query('UPDATE clients SET current_balance = $1, updated_at = NOW() WHERE id = $2', [newBal, id]);
 
@@ -804,8 +750,7 @@ router.post('/:id/adjustment', authenticate, requireRole('ADMIN', 'SUPER_MANAGER
       'CLIENT_BALANCE_ADJUSTED',
       'CLIENT',
       id,
-      `Ajustement de solde pour client #${id} (${direction} ${numAmount} DZD) : ${description.trim()}`,
-      targetWhId
+      `Ajustement de solde pour client #${id} (${direction} ${numAmount} DZD) : ${description.trim()}`
     );
 
     return sendSuccess(res, result, 'Ajustement de solde enregistré avec succès');
@@ -827,7 +772,7 @@ function generateRefundNumber(): string {
 router.post('/:id/refund', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const id = Number(req.params.id);
-    const { amount, notes, warehouseId } = req.body;
+    const { amount, notes } = req.body;
     const numAmount = Number(amount);
 
     if (!id || isNaN(id)) {
@@ -837,17 +782,7 @@ router.post('/:id/refund', authenticate, async (req: AuthRequest, res: Response)
       return sendError(res, 'Le montant du remboursement doit être strictement supérieur à 0', 400);
     }
 
-    const targetWhId = Number(warehouseId) || req.user?.warehouseId || 1;
-    if (req.user) {
-      try {
-        validateWarehouseScope(req.user, targetWhId);
-      } catch (err: any) {
-        return sendError(res, err.message, 403);
-      }
-    }
-
     const result = await runTransaction(async (dbClient) => {
-      // 1. Lock client row
       const lockRes = await dbClient.query(
         'SELECT id, name, code, phone, address, current_balance, is_default, active FROM clients WHERE id = $1 FOR UPDATE',
         [id]
@@ -873,38 +808,32 @@ router.post('/:id/refund', authenticate, async (req: AuthRequest, res: Response)
         throw new Error(`Le montant du remboursement (${numAmount.toFixed(2)} DA) dépasse le solde d'avance disponible (${availableAdvance.toFixed(2)} DA).`);
       }
 
-      // 2. Generate unique refund reference
       const refundNumber = generateRefundNumber();
-      const newBal = prevBal + numAmount; // Debit brings negative balance closer to 0 (e.g. -25000 + 20000 = -5000)
+      const newBal = prevBal + numAmount;
 
-      // 3. Insert into client_refunds
       const cleanNotes = typeof notes === 'string' ? notes.trim() : '';
       const refundRes = await dbClient.query(`
         INSERT INTO client_refunds (
-          refund_number, client_id, warehouse_id, amount, refund_method, notes, created_by, created_at
-        ) VALUES ($1, $2, $3, $4, 'CASH', $5, $6, NOW())
+          refund_number, client_id, amount, refund_method, notes, created_by, created_at
+        ) VALUES ($1, $2, $3, 'CASH', $4, $5, NOW())
         RETURNING id, created_at
-      `, [refundNumber, id, targetWhId, numAmount, cleanNotes, req.user?.id || 1]);
+      `, [refundNumber, id, numAmount, cleanNotes, req.user?.id || 1]);
 
       const refundId = refundRes.rows[0].id;
       const createdAt = refundRes.rows[0].created_at;
 
-      // 4. Insert into client_transactions (DEBIT)
       const txDesc = `Remboursement d'avance en espèces [${refundNumber}]${cleanNotes ? ' - ' + cleanNotes : ''}`;
       const txRes = await dbClient.query(`
         INSERT INTO client_transactions (
-          client_id, warehouse_id, type, reference_type, reference_id,
+          client_id, type, reference_type, reference_id,
           debit, credit, running_balance, description, transaction_date, created_by, created_at
-        ) VALUES ($1, $2, 'REFUND', 'REFUND', $3, $4, 0, $5, $6, NOW(), $7, NOW())
+        ) VALUES ($1, 'REFUND', 'REFUND', $2, $3, 0, $4, $5, NOW(), $6, NOW())
         RETURNING id
-      `, [id, targetWhId, refundId, numAmount, newBal, txDesc, req.user?.id || 1]);
+      `, [id, refundId, numAmount, newBal, txDesc, req.user?.id || 1]);
 
       const transactionId = txRes.rows[0].id;
 
-      // 5. Link transaction_id back in client_refunds
       await dbClient.query('UPDATE client_refunds SET transaction_id = $1 WHERE id = $2', [transactionId, refundId]);
-
-      // 6. Update client current_balance
       await dbClient.query('UPDATE clients SET current_balance = $1, updated_at = NOW() WHERE id = $2', [newBal, id]);
 
       return {
@@ -915,7 +844,6 @@ router.post('/:id/refund', authenticate, async (req: AuthRequest, res: Response)
         clientCode: client.code,
         clientPhone: client.phone,
         clientAddress: client.address,
-        warehouseId: targetWhId,
         amount: numAmount,
         refundMethod: 'CASH',
         notes: cleanNotes,
@@ -935,8 +863,7 @@ router.post('/:id/refund', authenticate, async (req: AuthRequest, res: Response)
       'CLIENT_ADVANCE_REFUND',
       'CLIENT_REFUND',
       result.id,
-      `Remboursement d'avance en espèces de ${numAmount} DA pour client #${id} (${result.clientName}) - ${result.refundNumber}`,
-      targetWhId
+      `Remboursement d'avance en espèces de ${numAmount} DA pour client #${id} (${result.clientName}) - ${result.refundNumber}`
     );
 
     return sendSuccess(res, result, `Remboursement d'avance de ${numAmount.toFixed(2)} DA enregistré avec succès`);
@@ -953,32 +880,17 @@ router.get('/:id/refunds', authenticate, async (req: AuthRequest, res: Response)
       return sendError(res, 'ID client invalide', 400);
     }
 
-    const requestedWarehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
-    const effectiveWarehouseId = enforceWarehouseScope(req.user, requestedWarehouseId);
-
-    const whereClauses = ['cr.client_id = $1'];
-    const params: any[] = [id];
-
-    if (effectiveWarehouseId) {
-      params.push(effectiveWarehouseId);
-      whereClauses.push(`cr.warehouse_id = $${params.length}`);
-    }
-
-    const whereSql = whereClauses.join(' AND ');
-
     const refundsRes = await query(`
       SELECT 
         cr.*,
         c.name as client_name, c.code as client_code, c.phone as client_phone, c.address as client_address,
-        w.name as warehouse_name, w.code as warehouse_code, w.location as warehouse_location, w.contact_number as warehouse_phone,
         u.full_name as created_by_name
       FROM client_refunds cr
       JOIN clients c ON cr.client_id = c.id
-      JOIN warehouses w ON cr.warehouse_id = w.id
       JOIN users u ON cr.created_by = u.id
-      WHERE ${whereSql}
+      WHERE cr.client_id = $1
       ORDER BY cr.created_at DESC, cr.id DESC
-    `, params);
+    `, [id]);
 
     const items = refundsRes.rows.map((r) => ({
       id: r.id,
@@ -988,11 +900,6 @@ router.get('/:id/refunds', authenticate, async (req: AuthRequest, res: Response)
       clientCode: r.client_code,
       clientPhone: r.client_phone,
       clientAddress: r.client_address,
-      warehouseId: r.warehouse_id,
-      warehouseName: r.warehouse_name,
-      warehouseCode: r.warehouse_code,
-      warehouseLocation: r.warehouse_location,
-      warehousePhone: r.warehouse_phone,
       amount: Number(r.amount),
       refundMethod: r.refund_method,
       notes: r.notes || '',
@@ -1004,8 +911,7 @@ router.get('/:id/refunds', authenticate, async (req: AuthRequest, res: Response)
 
     return sendSuccess(res, items);
   } catch (err: any) {
-    const isAccessDenied = err.message?.includes('Access denied');
-    return sendError(res, err.message, isAccessDenied ? 403 : 500);
+    return sendError(res, err.message, 500);
   }
 });
 
@@ -1019,13 +925,11 @@ router.get('/:id/refunds/:refundId', authenticate, async (req: AuthRequest, res:
       SELECT 
         cr.*,
         c.name as client_name, c.code as client_code, c.phone as client_phone, c.address as client_address,
-        w.name as warehouse_name, w.code as warehouse_code, w.location as warehouse_location, w.contact_number as warehouse_phone,
         u.full_name as created_by_name,
         ct.running_balance as snapshot_running_balance,
         ct.debit as transaction_debit
       FROM client_refunds cr
       JOIN clients c ON cr.client_id = c.id
-      JOIN warehouses w ON cr.warehouse_id = w.id
       JOIN users u ON cr.created_by = u.id
       LEFT JOIN client_transactions ct ON cr.transaction_id = ct.id
       WHERE cr.id = $1 AND cr.client_id = $2
@@ -1034,14 +938,6 @@ router.get('/:id/refunds/:refundId', authenticate, async (req: AuthRequest, res:
     const r = refundRes.rows[0];
     if (!r) {
       return sendError(res, `Remboursement introuvable avec l'id ${refundId}`, 404);
-    }
-
-    if (req.user) {
-      try {
-        validateWarehouseScope(req.user, r.warehouse_id);
-      } catch (err: any) {
-        return sendError(res, err.message, 403);
-      }
     }
 
     const snapRunning = r.snapshot_running_balance !== null ? Number(r.snapshot_running_balance) : null;
@@ -1056,11 +952,6 @@ router.get('/:id/refunds/:refundId', authenticate, async (req: AuthRequest, res:
       clientCode: r.client_code,
       clientPhone: r.client_phone,
       clientAddress: r.client_address,
-      warehouseId: r.warehouse_id,
-      warehouseName: r.warehouse_name,
-      warehouseCode: r.warehouse_code,
-      warehouseLocation: r.warehouse_location,
-      warehousePhone: r.warehouse_phone,
       amount,
       refundMethod: r.refund_method,
       notes: r.notes || '',
@@ -1078,7 +969,7 @@ router.get('/:id/refunds/:refundId', authenticate, async (req: AuthRequest, res:
   }
 });
 
-// POST /api/clients/import/analyze - Dry run multi-warehouse entity matching
+// POST /api/clients/import/analyze - Dry run entity matching
 router.post('/import/analyze', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const rows = req.body.rows as RawImportRow[];
@@ -1087,7 +978,7 @@ router.post('/import/analyze', authenticate, async (req: AuthRequest, res: Respo
     }
 
     const result = analyzeClientImports(rows);
-    return sendSuccess(res, result, 'Analyse multi-dépôts effectuée avec succès');
+    return sendSuccess(res, result, 'Analyse effectuée avec succès');
   } catch (err: any) {
     return sendError(res, err.message, 500);
   }
@@ -1108,24 +999,17 @@ router.post('/import/commit', authenticate, requireRole('ADMIN', 'MANAGER'), asy
       nis?: string;
       numFiscal?: string;
       openingBalance: number;
-      warehouseBalances?: Array<{
-        warehouseId: number;
-        warehouseName: string;
-        balance: number;
-      }>;
     }>;
 
     if (!Array.isArray(clientsToImport) || clientsToImport.length === 0) {
       return sendError(res, 'La liste des clients à importer est vide', 400);
     }
 
-    const defaultWarehouseId = req.user?.warehouseId || 1;
     const userId = req.user?.id || 1;
 
     const commitResult = await runTransaction(async (dbClient) => {
       let importedCount = 0;
       let totalOpeningDebt = 0.0;
-      const createdClients: any[] = [];
 
       for (const clientItem of clientsToImport) {
         const cleanName = (clientItem.name || '').trim();
@@ -1142,18 +1026,16 @@ router.post('/import/commit', authenticate, requireRole('ADMIN', 'MANAGER'), asy
         const cleanNumFiscal = clientItem.numFiscal ? String(clientItem.numFiscal).trim() : null;
         const totalBal = Math.round((Number(clientItem.openingBalance) || 0.0) * 100) / 100;
 
-        // Auto-generate universal CLT-XXXX code
         const nextIdRes = await dbClient.query("SELECT nextval(pg_get_serial_sequence('clients', 'id')) as next_id");
         const nextId = nextIdRes.rows[0].next_id;
         const clientCode = `CLT-${String(nextId).padStart(4, '0')}`;
 
-        const insertRes = await dbClient.query(`
+        await dbClient.query(`
           INSERT INTO clients (
             id, code, name, phone, email, address, rc, nif, art, activite, nis, num_fiscal,
             opening_balance, current_balance, is_default, active
           )
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, FALSE, TRUE)
-          RETURNING *
         `, [
           nextId,
           clientCode,
@@ -1170,47 +1052,19 @@ router.post('/import/commit', authenticate, requireRole('ADMIN', 'MANAGER'), asy
           totalBal,
         ]);
 
-        const newClient = insertRes.rows[0];
-        createdClients.push(newClient);
         importedCount++;
         totalOpeningDebt += totalBal;
 
-        // Insert per-warehouse opening ledger transactions
-        const whBalances = clientItem.warehouseBalances || [];
-        const nonZeroWhBalances = whBalances.filter((wb) => Math.abs(wb.balance) > 0.001);
-
-        if (nonZeroWhBalances.length > 0) {
-          for (const wb of nonZeroWhBalances) {
-            const b = Math.round(wb.balance * 100) / 100;
-            const debit = b > 0 ? b : 0;
-            const credit = b < 0 ? Math.abs(b) : 0;
-            await dbClient.query(`
-              INSERT INTO client_transactions (
-                client_id, warehouse_id, type, reference_type, reference_id,
-                debit, credit, running_balance, description, transaction_date, created_by, created_at
-              ) VALUES ($1, $2, 'OPENING_BALANCE', 'CLIENT', $1, $3, $4, $5, $6, NOW(), $7, NOW())
-            `, [
-              nextId,
-              wb.warehouseId || defaultWarehouseId,
-              debit,
-              credit,
-              b,
-              `Solde initial d'ouverture (${wb.warehouseName || 'Import'})`,
-              userId,
-            ]);
-          }
-        } else if (totalBal !== 0) {
-          // If no specific warehouse breakdown provided but overall balance is non-zero
+        if (totalBal !== 0) {
           const debit = totalBal > 0 ? totalBal : 0;
           const credit = totalBal < 0 ? Math.abs(totalBal) : 0;
           await dbClient.query(`
             INSERT INTO client_transactions (
-              client_id, warehouse_id, type, reference_type, reference_id,
+              client_id, type, reference_type, reference_id,
               debit, credit, running_balance, description, transaction_date, created_by, created_at
-            ) VALUES ($1, $2, 'OPENING_BALANCE', 'CLIENT', $1, $3, $4, $5, 'Solde initial d''ouverture (Import global)', NOW(), $6, NOW())
+            ) VALUES ($1, 'OPENING_BALANCE', 'CLIENT', $1, $2, $3, $4, 'Solde initial d''ouverture (Import)', NOW(), $5, NOW())
           `, [
             nextId,
-            defaultWarehouseId,
             debit,
             credit,
             totalBal,

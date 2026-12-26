@@ -1,6 +1,5 @@
 export interface RawImportRow {
-  warehouseId: number;
-  warehouseName: string;
+  sourceLabel?: string;
   rowNumber?: number;
   name: string;
   solde?: number | string;
@@ -17,9 +16,8 @@ export interface RawImportRow {
 }
 
 export interface NormalizedImportRecord {
-  id: number; // sequential index in import pool
-  sourceWarehouseId: number;
-  sourceWarehouseName: string;
+  id: number;
+  sourceLabel: string;
   sourceRow: number;
   name: string;
   normName: string;
@@ -43,7 +41,7 @@ export interface NormalizedImportRecord {
 export interface FieldConflict {
   field: 'name' | 'phone' | 'address' | 'activite' | 'rc' | 'art' | 'numFiscal' | 'nis' | 'nif';
   label: string;
-  values: { value: string; warehouseName: string }[];
+  values: { value: string; sourceLabel: string }[];
 }
 
 export interface ConsolidatedCluster {
@@ -85,21 +83,16 @@ export interface ImportAnalysisResult {
   tier3Standalone: NormalizedImportRecord[];
 }
 
-// 1. String & Entity Normalization Utilities
-
 export function normalizeClientName(name: string): string {
   if (!name) return '';
-  // Unicode NFD normalize accents
   let s = name
     .trim()
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
 
-  // Replace punctuation with spaces
   s = s.replace(/[\.\,\-\_\/\(\)\'\"\:\;\#\*\+]/g, ' ');
 
-  // Strip common Algerian commercial legal form tokens
   const legalTokens = [
     /\bSARL\b/g,
     /\bEURL\b/g,
@@ -118,7 +111,6 @@ export function normalizeClientName(name: string): string {
     s = s.replace(token, ' ');
   }
 
-  // Collapse spaces
   return s.replace(/\s+/g, ' ').trim();
 }
 
@@ -128,7 +120,6 @@ export function extractPhoneTokens(phoneStr?: string): string[] {
   const allDigits = cleaned.replace(/[^\d]/g, '');
 
   const tokens: string[] = [];
-  // Match Algerian mobile (05/06/07 followed by 8 digits) and landline (02x/03x/04x followed by 6-7 digits)
   const regex = /0[2-9]\d{7,8}/g;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(allDigits)) !== null) {
@@ -174,12 +165,10 @@ export function nameSimilarity(n1: string, n2: string): number {
   const t1 = new Set(n1.split(' ').filter(Boolean));
   const t2 = new Set(n2.split(' ').filter(Boolean));
 
-  // Jaccard similarity on tokens
   const intersection = new Set([...t1].filter((x) => t2.has(x)));
   const union = new Set([...t1, ...t2]);
   const jaccard = union.size > 0 ? intersection.size / union.size : 0;
 
-  // Levenshtein ratio approximation
   const maxLen = Math.max(n1.length, n2.length);
   if (maxLen === 0) return 1.0;
   let matches = 0;
@@ -191,8 +180,6 @@ export function nameSimilarity(n1: string, n2: string): number {
 
   return Math.max(jaccard, prefixRatio);
 }
-
-// 2. Disjoint Set Union (Union-Find) for Clustering
 
 class UnionFind {
   parent: number[];
@@ -216,8 +203,6 @@ class UnionFind {
   }
 }
 
-// 3. Multi-Warehouse Analyze Pipeline
-
 export function analyzeClientImports(rows: RawImportRow[]): ImportAnalysisResult {
   const records: NormalizedImportRecord[] = [];
 
@@ -236,8 +221,7 @@ export function analyzeClientImports(rows: RawImportRow[]): ImportAnalysisResult
 
     records.push({
       id: records.length,
-      sourceWarehouseId: r.warehouseId || 1,
-      sourceWarehouseName: r.warehouseName || 'Dépôt',
+      sourceLabel: r.sourceLabel || 'Fichier',
       sourceRow: r.rowNumber || i + 2,
       name: rawName,
       normName: normalizeClientName(rawName),
@@ -261,7 +245,6 @@ export function analyzeClientImports(rows: RawImportRow[]): ImportAnalysisResult
 
   const uf = new UnionFind(records.length);
 
-  // Inverted indexes for fast matching
   const byRc = new Map<string, number[]>();
   const byArt = new Map<string, number[]>();
   const byName = new Map<string, number[]>();
@@ -309,7 +292,6 @@ export function analyzeClientImports(rows: RawImportRow[]): ImportAnalysisResult
     const phoneMatch = Boolean(r1.phoneTokens.some((p) => r2.phoneTokens.includes(p)));
     const sim = nameSimilarity(r1.normName, r2.normName);
 
-    // Tier 1 Auto-merge criteria
     if (rcMatch || artMatch) {
       if (sim >= 0.5 || phoneMatch) {
         uf.union(i, j);
@@ -349,7 +331,6 @@ export function analyzeClientImports(rows: RawImportRow[]): ImportAnalysisResult
     }
   }
 
-  // Evaluate candidate pairs from indices
   for (const group of byRc.values()) {
     for (let a = 0; a < group.length; a++) {
       for (let b = a + 1; b < group.length; b++) evaluatePair(group[a], group[b]);
@@ -371,7 +352,6 @@ export function analyzeClientImports(rows: RawImportRow[]): ImportAnalysisResult
     }
   }
 
-  // Aggregate into clusters
   const clusterMap = new Map<number, number[]>();
   for (let idx = 0; idx < records.length; idx++) {
     const root = uf.find(idx);
@@ -389,30 +369,26 @@ export function analyzeClientImports(rows: RawImportRow[]): ImportAnalysisResult
       const clusterRecords = memberIndices.map((idx) => records[idx]);
       autoMergedRecordsCount += clusterRecords.length;
 
-      // Detect field conflicts across members
       const conflicts: FieldConflict[] = [];
 
-      // Check Address differences
       const addresses = Array.from(new Set(clusterRecords.map((r) => r.address).filter(Boolean)));
       if (addresses.length > 1) {
         conflicts.push({
           field: 'address',
           label: 'Adresse',
-          values: clusterRecords.map((r) => ({ value: r.address, warehouseName: r.sourceWarehouseName })),
+          values: clusterRecords.map((r) => ({ value: r.address, sourceLabel: r.sourceLabel })),
         });
       }
 
-      // Check Activity differences
       const activities = Array.from(new Set(clusterRecords.map((r) => r.activite).filter(Boolean)));
       if (activities.length > 1) {
         conflicts.push({
           field: 'activite',
           label: 'Activité',
-          values: clusterRecords.map((r) => ({ value: r.activite, warehouseName: r.sourceWarehouseName })),
+          values: clusterRecords.map((r) => ({ value: r.activite, sourceLabel: r.sourceLabel })),
         });
       }
 
-      // Consolidate best field values
       const primaryName = clusterRecords.find((r) => r.name.length > 3)?.name || clusterRecords[0].name;
       const primaryPhone = clusterRecords.map((r) => r.phone).filter(Boolean).join(' / ') || '';
       const primaryAddress = clusterRecords.find((r) => r.address)?.address || '';

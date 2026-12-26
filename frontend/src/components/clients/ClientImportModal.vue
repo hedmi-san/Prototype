@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
-import { useWarehouseStore } from '../../stores/warehouse.store';
+import { ref, computed, watch } from 'vue';
 import AppModal from '../common/AppModal.vue';
 import {
   parseClientExcelFile,
   requestClientImportAnalysis,
   executeClientImportCommit,
-  type WarehouseFileEntry,
+  type ImportFileEntry,
   type RawClientRow,
   type ImportAnalysisResult,
 } from '../../services/clientImport.service';
@@ -23,14 +22,12 @@ const emit = defineEmits<{
   (e: 'success', result: { importedCount: number; totalOpeningDebt: number }): void;
 }>();
 
-const warehouseStore = useWarehouseStore();
-
 // Wizard step: 'upload' | 'review' | 'importing' | 'complete'
 const currentStep = ref<'upload' | 'review' | 'importing' | 'complete'>('upload');
 const activeReviewTab = ref<'tier2' | 'tier1' | 'tier3'>('tier2');
 
 // Upload state
-const fileEntries = ref<WarehouseFileEntry[]>([]);
+const fileEntries = ref<ImportFileEntry[]>([]);
 const isDragOver = ref(false);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const isAnalyzing = ref(false);
@@ -50,14 +47,8 @@ const isImporting = ref(false);
 const importError = ref('');
 const executionResult = ref<{ importedCount: number; totalOpeningDebt: number } | null>(null);
 
-const activeWarehouses = computed(() => warehouseStore.warehouses.filter((w) => w.active));
-
 const canAnalyze = computed(() => {
-  return (
-    fileEntries.value.length > 0 &&
-    fileEntries.value.every((entry) => entry.warehouseId > 0) &&
-    !isAnalyzing.value
-  );
+  return fileEntries.value.length > 0 && !isAnalyzing.value;
 });
 
 const unreviewedTier2Count = computed(() => {
@@ -83,11 +74,6 @@ const confirmedClientsToImport = computed(() => {
       nis: cluster.suggestedClient.nis,
       nif: cluster.suggestedClient.nif,
       openingBalance: cluster.suggestedClient.totalBalance,
-      warehouseBalances: cluster.records.map((r) => ({
-        warehouseId: r.sourceWarehouseId,
-        warehouseName: r.sourceWarehouseName,
-        balance: r.balance,
-      })),
     });
   }
 
@@ -108,10 +94,6 @@ const confirmedClientsToImport = computed(() => {
         nis: conf.recordA.nis || conf.recordB.nis,
         nif: conf.recordA.nif || conf.recordB.nif,
         openingBalance: mergedBal,
-        warehouseBalances: [
-          { warehouseId: conf.recordA.sourceWarehouseId, warehouseName: conf.recordA.sourceWarehouseName, balance: conf.recordA.balance },
-          { warehouseId: conf.recordB.sourceWarehouseId, warehouseName: conf.recordB.sourceWarehouseName, balance: conf.recordB.balance },
-        ],
       });
     } else {
       list.push({
@@ -125,9 +107,6 @@ const confirmedClientsToImport = computed(() => {
         nis: conf.recordA.nis,
         nif: conf.recordA.nif,
         openingBalance: conf.recordA.balance,
-        warehouseBalances: [
-          { warehouseId: conf.recordA.sourceWarehouseId, warehouseName: conf.recordA.sourceWarehouseName, balance: conf.recordA.balance },
-        ],
       });
       list.push({
         name: conf.recordB.name,
@@ -140,9 +119,6 @@ const confirmedClientsToImport = computed(() => {
         nis: conf.recordB.nis,
         nif: conf.recordB.nif,
         openingBalance: conf.recordB.balance,
-        warehouseBalances: [
-          { warehouseId: conf.recordB.sourceWarehouseId, warehouseName: conf.recordB.sourceWarehouseName, balance: conf.recordB.balance },
-        ],
       });
     }
   }
@@ -160,9 +136,6 @@ const confirmedClientsToImport = computed(() => {
       nis: s.nis,
       nif: s.nif,
       openingBalance: s.balance,
-      warehouseBalances: [
-        { warehouseId: s.sourceWarehouseId, warehouseName: s.sourceWarehouseName, balance: s.balance },
-      ],
     });
   }
 
@@ -181,12 +154,6 @@ watch(
     }
   }
 );
-
-onMounted(async () => {
-  if (warehouseStore.warehouses.length === 0) {
-    await warehouseStore.fetchWarehouses();
-  }
-});
 
 function resetState() {
   currentStep.value = 'upload';
@@ -228,17 +195,9 @@ function addFiles(files: File[]) {
 
   for (const f of excelFiles) {
     if (!fileEntries.value.some((entry) => entry.file.name === f.name && entry.file.size === f.size)) {
-      let suggestedWhId = activeWarehouses.value[0]?.id || 1;
-      const lower = f.name.toLowerCase();
-      const matchWh = activeWarehouses.value.find(
-        (w) => lower.includes(w.name.toLowerCase()) || lower.includes(w.code.toLowerCase())
-      );
-      if (matchWh) suggestedWhId = matchWh.id;
-
       fileEntries.value.push({
         file: f,
-        warehouseId: suggestedWhId,
-        warehouseName: activeWarehouses.value.find((w) => w.id === suggestedWhId)?.name || 'Dépôt',
+        sourceLabel: f.name.replace(/\.(xlsx|xls)$/i, ''),
       });
     }
   }
@@ -246,13 +205,6 @@ function addFiles(files: File[]) {
 
 function removeFile(index: number) {
   fileEntries.value.splice(index, 1);
-}
-
-function onWarehouseChange(entry: WarehouseFileEntry) {
-  const found = activeWarehouses.value.find((w) => w.id === entry.warehouseId);
-  if (found) {
-    entry.warehouseName = found.name;
-  }
 }
 
 async function handleRunAnalysis() {
@@ -265,7 +217,7 @@ async function handleRunAnalysis() {
     const pooledRows: RawClientRow[] = [];
 
     for (const entry of fileEntries.value) {
-      const rows = await parseClientExcelFile(entry.file, entry.warehouseId, entry.warehouseName);
+      const rows = await parseClientExcelFile(entry.file, entry.sourceLabel);
       entry.rowCount = rows.length;
       pooledRows.push(...rows);
     }
@@ -325,7 +277,7 @@ function handleClose() {
   <AppModal
     :model-value="modelValue"
     title="Importer des clients"
-    subtitle="Depuis plusieurs dépôts"
+    subtitle="Depuis fichiers Excel"
     :max-width="currentStep === 'review' ? '820px' : '580px'"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -359,7 +311,7 @@ function handleClose() {
           </div>
 
           <h4 class="dropzone-title">Glissez vos fichiers Excel ici</h4>
-          <p class="dropzone-helper">.XLSX ou .XLS, un fichier par dépôt</p>
+          <p class="dropzone-helper">.XLSX ou .XLS, un ou plusieurs fichiers</p>
 
           <button
             type="button"
@@ -398,23 +350,6 @@ function handleClose() {
               </div>
 
               <div class="file-actions">
-                <div class="warehouse-select-wrap">
-                  <span class="select-label">Dépôt :</span>
-                  <select
-                    v-model="entry.warehouseId"
-                    class="warehouse-select"
-                    @change="onWarehouseChange(entry)"
-                  >
-                    <option
-                      v-for="wh in activeWarehouses"
-                      :key="wh.id"
-                      :value="wh.id"
-                    >
-                      {{ wh.name }} ({{ wh.code }})
-                    </option>
-                  </select>
-                </div>
-
                 <button
                   type="button"
                   class="btn-remove-file"
@@ -533,7 +468,7 @@ function handleClose() {
               <!-- SIDE A -->
               <div class="side-card">
                 <div class="side-top">
-                  <span class="side-wh">{{ conf.recordA.sourceWarehouseName }} (Ligne {{ conf.recordA.sourceRow }})</span>
+                  <span class="side-wh">{{ conf.recordA.sourceLabel }} (Ligne {{ conf.recordA.sourceRow }})</span>
                   <span class="side-bal">{{ formatCurrency(conf.recordA.balance) }}</span>
                 </div>
                 <div class="side-client-name">{{ conf.recordA.name }}</div>
@@ -547,7 +482,7 @@ function handleClose() {
               <!-- SIDE B -->
               <div class="side-card">
                 <div class="side-top">
-                  <span class="side-wh">{{ conf.recordB.sourceWarehouseName }} (Ligne {{ conf.recordB.sourceRow }})</span>
+                  <span class="side-wh">{{ conf.recordB.sourceLabel }} (Ligne {{ conf.recordB.sourceRow }})</span>
                   <span class="side-bal">{{ formatCurrency(conf.recordB.balance) }}</span>
                 </div>
                 <div class="side-client-name">{{ conf.recordB.name }}</div>
@@ -592,7 +527,7 @@ function handleClose() {
             <div class="cluster-header">
               <div>
                 <span class="cluster-name">{{ cluster.suggestedClient.name }}</span>
-                <span class="cluster-depot-tag">{{ cluster.records.length }} dépôts consolidés</span>
+                <span class="cluster-depot-tag">{{ cluster.records.length }} lignes consolidées</span>
               </div>
               <div class="cluster-total-wrap">
                 <span class="cluster-total-label">Solde Fusionné :</span>
@@ -603,11 +538,11 @@ function handleClose() {
             <div class="cluster-records">
               <div
                 v-for="rec in cluster.records"
-                :key="rec.sourceWarehouseId + '-' + rec.sourceRow"
+                :key="rec.sourceLabel + '-' + rec.sourceRow"
                 class="cluster-record-row"
               >
                 <div class="cluster-record-meta">
-                  <span class="wh-tag">{{ rec.sourceWarehouseName }}</span>
+                  <span class="wh-tag">{{ rec.sourceLabel }}</span>
                   <span class="record-addr">{{ rec.address || 'Sans adresse' }}</span>
                 </div>
                 <div class="record-bal">{{ formatCurrency(rec.balance) }}</div>
@@ -618,16 +553,16 @@ function handleClose() {
 
         <!-- TAB 3: TIER 3 STANDALONE CLIENTS -->
         <div v-else-if="activeReviewTab === 'tier3'" class="tab-pane">
-          <p class="tab-desc">Ces clients n'ont aucun chevauchement avec les autres dépôts et seront importés directement.</p>
+          <p class="tab-desc">Ces clients n'ont aucun doublon détecté et seront importés directement.</p>
           <div class="standalone-list">
             <div
               v-for="st in analysisResult.tier3Standalone.slice(0, 50)"
-              :key="st.sourceWarehouseId + '-' + st.sourceRow"
+              :key="st.sourceLabel + '-' + st.sourceRow"
               class="standalone-row"
             >
               <div>
                 <div class="st-name">{{ st.name }}</div>
-                <div class="st-meta">{{ st.sourceWarehouseName }} • {{ st.address || 'Sans adresse' }} • {{ st.phone || 'Sans tel' }}</div>
+                <div class="st-meta">{{ st.sourceLabel }} • {{ st.address || 'Sans adresse' }} • {{ st.phone || 'Sans tel' }}</div>
               </div>
               <div class="st-bal">{{ formatCurrency(st.balance) }}</div>
             </div>
@@ -646,7 +581,7 @@ function handleClose() {
       <div v-else-if="currentStep === 'importing'" class="loading-state">
         <div class="spinner"></div>
         <h4 class="loading-title">Importation en cours...</h4>
-        <p class="loading-desc">Génération des codes CLT-XXXX et écritures comptables d'ouverture multi-dépôts.</p>
+        <p class="loading-desc">Génération des codes CLT-XXXX et écritures comptables d'ouverture.</p>
       </div>
 
       <!-- STEP 4: SUCCESS -->

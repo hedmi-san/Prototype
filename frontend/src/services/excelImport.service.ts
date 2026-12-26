@@ -36,7 +36,7 @@ function normalizeHeader(h: string): string {
     .trim()
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, ''); // strip accents
+    .replace(/[\u0300-\u036f]/g, '');
 }
 
 export async function parseStockExcel(file: File, defaultBrand = ''): Promise<ExcelParseResult> {
@@ -49,15 +49,12 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
 
   const sheetName = workbook.SheetNames[0];
   const worksheet = workbook.Sheets[sheetName];
-
-  // Parse raw sheet data as array of objects
   const rawRows = utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '' });
 
   if (rawRows.length === 0) {
     throw new Error('La feuille Excel est vide.');
   }
 
-  // Detect column mapping based on first row keys
   const firstRow = rawRows[0];
   const detectedColumns = Object.keys(firstRow);
 
@@ -76,7 +73,7 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
       codeKey = col;
     } else if (!nameKey && (norm.includes('designation') || norm === 'nom' || norm === 'libelle')) {
       nameKey = col;
-    } else if (!stockKey && (norm === 'stock' || norm.startsWith('qte') && !norm.includes('cart'))) {
+    } else if (!stockKey && (norm === 'stock' || (norm.startsWith('qte') && !norm.includes('cart')))) {
       stockKey = col;
     } else if (!purchasePriceKey && (norm.includes('pu achat') || norm.includes('prix achat') || norm.includes('achat'))) {
       purchasePriceKey = col;
@@ -100,7 +97,7 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
 
   for (let idx = 0; idx < rawRows.length; idx++) {
     const row = rawRows[idx];
-    const rowNum = idx + 2; // +2 to account for 1-based index and header row
+    const rowNum = idx + 2;
 
     const rawCode = String(row[codeKey] || '').trim();
     if (!rawCode) {
@@ -118,7 +115,6 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
     const code = rawCode.toUpperCase();
     const name = nameKey && row[nameKey] ? String(row[nameKey]).trim() : `Produit ${code}`;
 
-    // Sanitization: Stock
     let stock = 0;
     const rawStock = stockKey ? row[stockKey] : 0;
     if (rawStock !== undefined && rawStock !== null && rawStock !== '') {
@@ -149,7 +145,6 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
       }
     }
 
-    // Sanitization: Purchase Price
     let purchasePrice = 0.0;
     const rawPurchase = purchasePriceKey ? row[purchasePriceKey] : 0;
     if (rawPurchase !== undefined && rawPurchase !== null && rawPurchase !== '') {
@@ -170,7 +165,6 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
       }
     }
 
-    // Sanitization: Sale Price
     let salePrice = 0.0;
     const rawSale = salePriceKey ? row[salePriceKey] : 0;
     if (rawSale !== undefined && rawSale !== null && rawSale !== '') {
@@ -191,7 +185,6 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
       }
     }
 
-    // Sanitization: TVA
     let tva = 19.0;
     const rawTva = tvaKey ? row[tvaKey] : 19;
     if (rawTva !== undefined && rawTva !== null && rawTva !== '') {
@@ -202,7 +195,6 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
       }
     }
 
-    // Sanitization: Box Size (Colisage)
     let boxSize = 0;
     const rawBox = boxSizeKey ? row[boxSizeKey] : 0;
     if (rawBox !== undefined && rawBox !== null && rawBox !== '') {
@@ -212,7 +204,6 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
       }
     }
 
-    // Sanitization: Min Stock Alert
     let minStockAlert = 1;
     const rawAlert = minStockAlertKey ? row[minStockAlertKey] : 1;
     if (rawAlert !== undefined && rawAlert !== null && rawAlert !== '') {
@@ -251,11 +242,9 @@ export interface ImportExecutionResult {
   totalCreated: number;
   totalExisting: number;
   totalStockUpdated: number;
-  warehouseName: string;
 }
 
 export async function executeChunkedImport(
-  warehouseId: number,
   items: ExcelProductItem[],
   chunkSize: number = 1000,
   onProgress?: (progress: { currentBatch: number; totalBatches: number; percentage: number; processedCount: number }) => void
@@ -267,18 +256,16 @@ export async function executeChunkedImport(
   let totalCreated = 0;
   let totalExisting = 0;
   let totalStockUpdated = 0;
-  let warehouseName = '';
 
   for (let b = 0; b < totalBatches; b++) {
     const start = b * chunkSize;
     const end = Math.min(start + chunkSize, totalItems);
     const chunk = items.slice(start, end);
 
-    const res = await productService.importBatch(warehouseId, chunk);
+    const res = await productService.importBatch(chunk);
     totalCreated += res.created;
     totalExisting += res.existing;
     totalStockUpdated += res.stockUpdated;
-    warehouseName = res.warehouseName || warehouseName;
 
     if (onProgress) {
       const processedCount = end;
@@ -297,6 +284,5 @@ export async function executeChunkedImport(
     totalCreated,
     totalExisting,
     totalStockUpdated,
-    warehouseName,
   };
 }

@@ -1,38 +1,27 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { useAuthStore } from '../../stores/auth.store';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import { useProductStore } from '../../stores/product.store';
 import { useClientStore } from '../../stores/client.store';
 import { saleService, inventoryService } from '../../services/operations.service';
 import { employeeService } from '../../services/admin-reports.service';
-import type { Product, Stock, Employee, Client, FulfillmentAllocationInput, Sale, SaleFulfillmentLine } from '../../types';
+import type { Product, Stock, Employee, Client } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/formatters';
 import AppButton from '../../components/common/AppButton.vue';
 import AppInput from '../../components/common/AppInput.vue';
-import AppModal from '../../components/common/AppModal.vue';
 import AppProductCombobox from '../../components/common/AppProductCombobox.vue';
 import AppClientCombobox from '../../components/common/AppClientCombobox.vue';
-import InterWarehouseSplitModal from '../../components/sales/InterWarehouseSplitModal.vue';
-import PickupSlipDocument from '../../components/sales/PickupSlipDocument.vue';
 
 const router = useRouter();
-const authStore = useAuthStore();
-const warehouseStore = useWarehouseStore();
 const productStore = useProductStore();
 const clientStore = useClientStore();
 
-const warehouseStock = ref<Stock[]>([]);
+const storeStock = ref<Stock[]>([]);
 const employees = ref<Employee[]>([]);
 const selectedEmployeeId = ref<number | null>(null);
 const loading = ref(true);
 const submitting = ref(false);
 const errorMessage = ref('');
-
-const selectedWarehouseId = ref<number>(
-  authStore.activeWarehouseId || warehouseStore.warehouses[0]?.id || 1
-);
 
 // Client Selection
 const selectedClientId = ref<number | null>(null);
@@ -63,7 +52,6 @@ interface LineItem {
   productId: number;
   quantity: number;
   unitPrice: number;
-  allocations?: FulfillmentAllocationInput[];
 }
 
 let uidCounter = 0;
@@ -81,58 +69,6 @@ const lineItems = ref<LineItem[]>([
   createLineItem(),
 ]);
 
-const isSplitModalOpen = ref(false);
-const activeSplitItem = ref<LineItem | null>(null);
-
-const originWarehouseName = computed(() => {
-  const wh = warehouseStore.warehouses.find((w) => w.id === selectedWarehouseId.value);
-  return wh ? wh.name : 'Dépôt Local';
-});
-
-function openSplitModal(item: LineItem) {
-  if (!item.productId) {
-    errorMessage.value = 'Veuillez d\'abord sélectionner un produit';
-    return;
-  }
-  if (!isShortfall(item) && !hasAllocations(item)) {
-    return;
-  }
-  activeSplitItem.value = item;
-  isSplitModalOpen.value = true;
-}
-
-function onSplitSaved(allocations: FulfillmentAllocationInput[]) {
-  if (activeSplitItem.value) {
-    activeSplitItem.value.allocations = allocations;
-  }
-}
-
-function isShortfall(item: LineItem): boolean {
-  if (!item.productId) return false;
-  return item.quantity > getAvailableStock(item.productId);
-}
-
-function getShortfallCount(item: LineItem): number {
-  const avail = getAvailableStock(item.productId);
-  return Math.max(0, item.quantity - avail);
-}
-
-function hasAllocations(item: LineItem): boolean {
-  return Array.isArray(item.allocations) && item.allocations.length > 0;
-}
-
-// Pickup vouchers modal state after sale creation
-const isVouchersModalOpen = ref(false);
-const createdSaleData = ref<Sale | null>(null);
-const selectedVoucherIndex = ref(0);
-
-const remoteVoucherLines = computed(() => {
-  if (!createdSaleData.value || !createdSaleData.value.fulfillmentLines) return [];
-  return createdSaleData.value.fulfillmentLines.filter(
-    (fl) => fl.fulfillmentWarehouseId !== createdSaleData.value?.warehouseId
-  );
-});
-
 const selectedClient = computed(() => {
   if (!selectedClientId.value) return null;
   return clientStore.clients.find((c) => c.id === selectedClientId.value) || null;
@@ -142,8 +78,8 @@ onMounted(async () => {
   await Promise.all([
     productStore.fetchProducts(),
     clientStore.fetchClients({ limit: 500, activeOnly: true }),
-    fetchStockForWarehouse(),
-    fetchEmployeesForWarehouse(),
+    fetchStoreStock(),
+    fetchEmployees(),
   ]);
 
   // Set default client if available
@@ -194,35 +130,28 @@ watch(selectedClientId, (newId) => {
   }
 });
 
-async function fetchStockForWarehouse() {
+async function fetchStoreStock() {
   loading.value = true;
   try {
     const res = await inventoryService.getStock({
-      warehouseId: selectedWarehouseId.value,
       limit: 1000,
     });
-    warehouseStock.value = res.items;
+    storeStock.value = res.items;
   } catch (err) {
-    console.error('Failed to load stock for warehouse', err);
+    console.error('Failed to load stock', err);
   } finally {
     loading.value = false;
   }
 }
 
-async function fetchEmployeesForWarehouse() {
+async function fetchEmployees() {
   try {
     employees.value = await employeeService.getEmployees({
-      warehouseId: selectedWarehouseId.value,
       status: 'ACTIVE',
     });
   } catch (err) {
-    console.error('Failed to load employees for warehouse', err);
+    console.error('Failed to load employees', err);
   }
-}
-
-function onWarehouseChange() {
-  fetchStockForWarehouse();
-  fetchEmployeesForWarehouse();
 }
 
 function onProductSelect(item: LineItem) {
@@ -248,8 +177,8 @@ function getProductById(id: number): Product | undefined {
 
 function getAvailableStock(productId: number): number {
   if (!productId) return 0;
-  const stock = warehouseStock.value.find((s) => s.productId === productId);
-  return stock ? stock.availableQuantity : 0;
+  const stock = storeStock.value.find((s) => s.productId === productId);
+  return stock ? stock.physicalQuantity : 0;
 }
 
 const totalAmount = computed(() => {
@@ -261,25 +190,6 @@ const totalAmount = computed(() => {
 
 const totalQuantity = computed(() => {
   return lineItems.value.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
-});
-
-const collectOnPickupTotal = computed(() => {
-  let sum = 0;
-  for (const item of lineItems.value) {
-    if (item.allocations && item.allocations.length > 0) {
-      const price = item.unitPrice !== undefined && item.unitPrice !== null ? Number(item.unitPrice) : (getProductById(item.productId)?.salePrice || 0);
-      for (const a of item.allocations) {
-        if (a.fulfillmentWarehouseId !== selectedWarehouseId.value && a.paymentStatus === 'COLLECT_ON_PICKUP') {
-          sum += (Number(a.quantity) || 0) * price;
-        }
-      }
-    }
-  }
-  return sum;
-});
-
-const originPayableTotal = computed(() => {
-  return Math.max(0, totalAmount.value - collectOnPickupTotal.value);
 });
 
 const clientAvailableAdvance = computed(() => {
@@ -296,11 +206,11 @@ const effectiveAdvanceDeduction = computed(() => {
   if (!isAdvanceCreditAvailable.value || !useAdvanceCredit.value) {
     return 0;
   }
-  return Math.min(originPayableTotal.value, clientAvailableAdvance.value);
+  return Math.min(totalAmount.value, clientAvailableAdvance.value);
 });
 
 const netRemainingAfterAdvance = computed(() => {
-  return Math.max(0, originPayableTotal.value - effectiveAdvanceDeduction.value);
+  return Math.max(0, totalAmount.value - effectiveAdvanceDeduction.value);
 });
 
 const isFullyCoveredByAdvance = computed(() => {
@@ -331,9 +241,7 @@ const calculatedRemainingDebt = computed(() => {
 async function handleSubmitSale() {
   errorMessage.value = '';
 
-  const allAllocations: FulfillmentAllocationInput[] = [];
-
-  // Validate items selection, prices, and stock/allocations
+  // Validate items selection, prices, and stock
   for (const item of lineItems.value) {
     if (!item.productId) {
       errorMessage.value = 'Veuillez sélectionner un produit pour chaque ligne de vente.';
@@ -347,24 +255,8 @@ async function handleSubmitSale() {
     const prod = getProductById(item.productId);
 
     if (item.quantity > avail) {
-      if (!item.allocations || item.allocations.length === 0) {
-        errorMessage.value = `Stock local insuffisant pour ${prod?.name || 'le produit'}. Disponible : ${avail}, Demandé : ${item.quantity}. Veuillez cliquer sur "Répartir / Transfert Inter-Dépôts".`;
-        return;
-      }
-      const sumAlloc = item.allocations.reduce((s, a) => s + (Number(a.quantity) || 0), 0);
-      if (sumAlloc !== item.quantity) {
-        errorMessage.value = `La répartition inter-dépôts pour ${prod?.name} (${sumAlloc} u.) ne correspond pas à la quantité demandée (${item.quantity} u.).`;
-        return;
-      }
-    }
-
-    if (item.allocations && item.allocations.length > 0) {
-      for (const a of item.allocations) {
-        allAllocations.push({
-          ...a,
-          unitPrice: Number(item.unitPrice),
-        });
-      }
+      errorMessage.value = `Stock insuffisant pour ${prod?.name || 'le produit'}. Disponible : ${avail}, Demandé : ${item.quantity}.`;
+      return;
     }
   }
 
@@ -379,8 +271,7 @@ async function handleSubmitSale() {
 
   submitting.value = true;
   try {
-    const created = await saleService.createSale({
-      warehouseId: selectedWarehouseId.value,
+    await saleService.createSale({
       employeeId: selectedEmployeeId.value || undefined,
       clientId: selectedClientId.value || undefined,
       customerName: customerName.value.trim() || undefined,
@@ -395,30 +286,14 @@ async function handleSubmitSale() {
         quantity: i.quantity,
         unitPrice: Number(i.unitPrice),
       })),
-      fulfillmentAllocations: allAllocations.length > 0 ? allAllocations : undefined,
     });
 
-    const remoteLines = created.fulfillmentLines?.filter(
-      (fl) => fl.fulfillmentWarehouseId !== selectedWarehouseId.value
-    ) || [];
-
-    if (remoteLines.length > 0) {
-      createdSaleData.value = created;
-      selectedVoucherIndex.value = 0;
-      isVouchersModalOpen.value = true;
-    } else {
-      router.push('/sales');
-    }
+    router.push('/sales');
   } catch (err: any) {
     errorMessage.value = err.response?.data?.message || "Échec de l'enregistrement de la vente";
   } finally {
     submitting.value = false;
   }
-}
-
-function closeVouchersAndNavigate() {
-  isVouchersModalOpen.value = false;
-  router.push('/sales');
 }
 </script>
 
@@ -436,10 +311,7 @@ function closeVouchersAndNavigate() {
       </div>
     </div>
 
-    <div v-if="authStore.isReadOnly" class="error-alert">
-      ⚠️ Votre entrepôt est actuellement inactif. L'émission de nouvelles factures est suspendue (Mode Consultation Seule).
-    </div>
-    <div v-else-if="errorMessage" class="error-alert">
+    <div v-if="errorMessage" class="error-alert">
       {{ errorMessage }}
     </div>
 
@@ -470,14 +342,13 @@ function closeVouchersAndNavigate() {
                 <tr
                   class="item-main-row"
                   :class="{
-                    'has-shortfall': isShortfall(item) && !hasAllocations(item),
-                    'has-allocations': hasAllocations(item)
+                    'has-shortfall': item.productId && item.quantity > getAvailableStock(item.productId)
                   }"
                 >
                   <td class="col-product">
                     <AppProductCombobox
                       v-model="item.productId"
-                      :warehouse-stock="warehouseStock"
+                      :stock-list="storeStock"
                       placeholder="Taper nom ou réf (ex: DCD796)..."
                       required
                       @update:model-value="() => onProductSelect(item)"
@@ -514,32 +385,6 @@ function closeVouchersAndNavigate() {
                   <td class="col-action">
                     <div class="row-actions">
                       <button
-                        v-if="item.productId"
-                        type="button"
-                        class="action-icon-btn transfer-icon-btn"
-                        :class="{
-                          'is-active': hasAllocations(item),
-                          'is-shortfall': isShortfall(item) && !hasAllocations(item),
-                          'is-disabled': !isShortfall(item) && !hasAllocations(item)
-                        }"
-                        :disabled="!isShortfall(item) && !hasAllocations(item)"
-                        :title="
-                          hasAllocations(item)
-                            ? 'Répartition inter-dépôts configurée'
-                            : isShortfall(item)
-                              ? `Déficit local (-${getShortfallCount(item)} u.) - Transférer depuis un autre dépôt`
-                              : 'Stock local suffisant (aucun transfert requis)'
-                        "
-                        @click="openSplitModal(item)"
-                      >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                          <polyline points="17 1 21 5 17 9" />
-                          <path d="M3 11V9a4 4 0 0 1 4-4h14" />
-                          <polyline points="7 23 3 19 7 15" />
-                          <path d="M21 13v2a4 4 0 0 1-4 4H3" />
-                        </svg>
-                      </button>
-                      <button
                         type="button"
                         class="action-icon-btn remove-btn"
                         :disabled="lineItems.length <= 1"
@@ -553,41 +398,6 @@ function closeVouchersAndNavigate() {
                       </button>
                     </div>
                   </td>
-                </tr>
-
-                <!-- Shortfall / Inter-Warehouse Transfer Sub-row -->
-                <tr
-                  v-if="item.productId && (isShortfall(item) || hasAllocations(item))"
-                  class="item-shortfall-subrow"
-                  :class="{
-                    'is-warning': isShortfall(item) && !hasAllocations(item),
-                    'is-success': hasAllocations(item)
-                  }"
-                >
-                  <td colspan="5" class="col-subrow-status">
-                    <div class="shortfall-status-wrap">
-                      <span
-                        v-if="isShortfall(item) && !hasAllocations(item)"
-                        class="shortfall-chip clickable"
-                        title="Déficit local - Cliquer pour répartir ou transférer"
-                        @click="openSplitModal(item)"
-                      >
-                        Déficit local (-{{ getShortfallCount(item) }} u.)
-                      </span>
-                      <span
-                        v-else-if="hasAllocations(item)"
-                        class="allocated-chip clickable"
-                        title="Cliquer pour modifier la répartition"
-                        @click="openSplitModal(item)"
-                      >
-                        ✓ Réparti sur {{ item.allocations?.length }} dépôt{{ (item.allocations?.length || 0) > 1 ? 's' : '' }}
-                      </span>
-                      <span v-if="isShortfall(item)" class="shortfall-hint">
-                        Dispo : {{ formatNumber(getAvailableStock(item.productId)) }} u. &bull; Demandé : {{ item.quantity }} u.
-                      </span>
-                    </div>
-                  </td>
-                  <td class="col-subrow-spacer"></td>
                 </tr>
               </template>
             </tbody>
@@ -611,21 +421,6 @@ function closeVouchersAndNavigate() {
         <h3>Détails & Règlement</h3>
 
         <div class="sidebar-form">
-          <!-- Warehouse -->
-          <div class="app-input-group">
-            <label class="input-label">Entrepôt d'expédition</label>
-            <select
-              v-model.number="selectedWarehouseId"
-              class="app-select"
-              :disabled="!authStore.canSwitchWarehouse || authStore.isReadOnly"
-              @change="onWarehouseChange"
-            >
-              <option v-for="w in warehouseStore.activeWarehouses" :key="w.id" :value="w.id">
-                {{ w.name }} ({{ w.code }})
-              </option>
-            </select>
-          </div>
-
           <!-- Employee -->
           <div class="app-input-group">
             <label class="input-label">Agent Commercial / Vendeur</label>
@@ -736,8 +531,8 @@ function closeVouchersAndNavigate() {
               <label class="condition-radio">
                 <input v-model="paymentCondition" type="radio" value="FULL_CASH" />
                 <div class="radio-content">
-                  <strong>{{ collectOnPickupTotal > 0 ? 'Comptant local / prépayé' : (effectiveAdvanceDeduction > 0 ? 'Comptant sur le reste' : 'Comptant (Payé à 100%)') }}</strong>
-                  <span>{{ effectiveAdvanceDeduction > 0 || collectOnPickupTotal > 0 ? `Règlement immédiat de ${formatCurrency(netRemainingAfterAdvance)}` : 'Règlement immédiat' }}</span>
+                  <strong>{{ effectiveAdvanceDeduction > 0 ? 'Comptant sur le reste' : 'Comptant (Payé à 100%)' }}</strong>
+                  <span>{{ effectiveAdvanceDeduction > 0 ? `Règlement immédiat de ${formatCurrency(netRemainingAfterAdvance)}` : 'Règlement immédiat' }}</span>
                 </div>
               </label>
 
@@ -808,16 +603,6 @@ function closeVouchersAndNavigate() {
             <span class="font-mono text-h2 font-bold">{{ formatCurrency(totalAmount) }}</span>
           </div>
 
-          <div v-if="collectOnPickupTotal > 0" class="summary-row text-warning">
-            <span>À payer au retrait (Dépôt destinataire) :</span>
-            <strong class="font-mono font-bold">- {{ formatCurrency(collectOnPickupTotal) }}</strong>
-          </div>
-
-          <div v-if="collectOnPickupTotal > 0" class="summary-row">
-            <span>Dû au comptoir aujourd'hui :</span>
-            <strong class="font-mono font-bold">{{ formatCurrency(originPayableTotal) }}</strong>
-          </div>
-
           <div v-if="effectiveAdvanceDeduction > 0" class="summary-row text-success">
             <span>Imputation Avoir Client :</span>
             <strong class="font-mono font-bold">- {{ formatCurrency(effectiveAdvanceDeduction) }}</strong>
@@ -834,7 +619,7 @@ function closeVouchersAndNavigate() {
           </div>
 
           <div v-if="calculatedRemainingDebt > 0" class="summary-row">
-            <span>Reste à percevoir (Retrait / Dette) :</span>
+            <span>Reste à percevoir (Dette) :</span>
             <strong class="text-danger font-bold font-mono">{{ formatCurrency(calculatedRemainingDebt) }}</strong>
           </div>
           <div v-else class="summary-row">
@@ -847,69 +632,12 @@ function closeVouchersAndNavigate() {
           type="submit"
           variant="primary"
           size="lg"
-          :disabled="authStore.isReadOnly"
           :loading="submitting"
         >
           Confirmer la Facture ({{ formatCurrency(totalAmount) }})
         </AppButton>
       </div>
     </form>
-
-    <!-- Inter-Warehouse Split Fulfillment Modal -->
-    <InterWarehouseSplitModal
-      v-if="activeSplitItem && activeSplitItem.productId"
-      v-model="isSplitModalOpen"
-      :product-id="activeSplitItem.productId"
-      :product-name="getProductById(activeSplitItem.productId)?.name || ''"
-      :product-reference="getProductById(activeSplitItem.productId)?.reference || ''"
-      :requested-quantity="activeSplitItem.quantity"
-      :origin-warehouse-id="selectedWarehouseId"
-      :origin-warehouse-name="originWarehouseName"
-      :initial-allocations="activeSplitItem.allocations"
-      @save="onSplitSaved"
-    />
-
-    <!-- Pickup Slips (Bon de Retrait) Modal after successful sale -->
-    <AppModal
-      v-model="isVouchersModalOpen"
-      title="Bons de Retrait Inter-Dépôts Générés"
-      max-width="840px"
-      @close="closeVouchersAndNavigate"
-    >
-      <div class="vouchers-modal-body">
-        <div class="vouchers-alert-success no-print">
-          🎉 <strong>Vente validée avec succès !</strong> Des articles doivent être retirés dans d'autres dépôts. Veuillez imprimer le(s) Bon(s) de Retrait à remettre au client.
-        </div>
-
-        <div v-if="remoteVoucherLines.length > 1" class="voucher-tabs no-print">
-          <button
-            v-for="(line, idx) in remoteVoucherLines"
-            :key="line.id"
-            type="button"
-            class="voucher-tab-btn"
-            :class="{ active: selectedVoucherIndex === idx }"
-            @click="selectedVoucherIndex = idx"
-          >
-            Bon #{{ idx + 1 }} : {{ line.fulfillmentWarehouseName }} ({{ line.quantity }} u.)
-          </button>
-        </div>
-
-        <div v-if="remoteVoucherLines[selectedVoucherIndex]" class="voucher-preview-area">
-          <PickupSlipDocument
-            :line="remoteVoucherLines[selectedVoucherIndex]"
-            :sale="createdSaleData || {}"
-          />
-        </div>
-      </div>
-
-      <template #footer>
-        <div class="voucher-modal-footer">
-          <AppButton variant="secondary" @click="closeVouchersAndNavigate">
-            Terminer & Aller aux Ventes &rarr;
-          </AppButton>
-        </div>
-      </template>
-    </AppModal>
   </div>
 </template>
 

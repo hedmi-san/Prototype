@@ -1,4 +1,4 @@
-﻿import express, { Request, Response, NextFunction } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { ensureDatabaseExists } from './db/database.js';
@@ -6,20 +6,17 @@ import { initSchema } from './db/schema.js';
 import { seedData } from './db/seed.js';
 
 import authRoutes from './routes/auth.routes.js';
-import warehouseRoutes from './routes/warehouse.routes.js';
 import productRoutes from './routes/product.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
 import saleRoutes from './routes/sale.routes.js';
 import clientRoutes from './routes/client.routes.js';
 import clientPaymentRoutes from './routes/client-payment.routes.js';
-import transferRoutes from './routes/transfer.routes.js';
 import expenseRoutes from './routes/expense.routes.js';
 import employeeRoutes from './routes/employee.routes.js';
 import salaryRoutes from './routes/salary.routes.js';
 import reportRoutes from './routes/report.routes.js';
 import auditRoutes from './routes/audit.routes.js';
 import userRoutes from './routes/user.routes.js';
-import notificationRoutes from './routes/notification.routes.js';
 import factureRoutes from './routes/facture.routes.js';
 import companyRoutes from './routes/company.routes.js';
 
@@ -45,27 +42,18 @@ const allAllowedOrigins = Array.from(new Set([...customAllowedOrigins, ...defaul
 
 const corsOptions: cors.CorsOptions = {
   origin: (origin, callback) => {
-    // Allow non-browser requests (e.g. mobile apps, curl, server-to-server)
     if (!origin) {
       return callback(null, true);
     }
-
-    // Direct match against known/configured origins
     if (allAllowedOrigins.includes(origin)) {
       return callback(null, true);
     }
-
-    // Dynamic pattern matching for all Render app subdomains (e.g. *.onrender.com)
     if (/^https:\/\/[a-zA-Z0-9-]+\.onrender\.com$/.test(origin)) {
       return callback(null, true);
     }
-
-    // Dynamic pattern matching for local development on any port
     if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
       return callback(null, true);
     }
-
-    // Dynamic pattern matching for Vercel or Netlify preview deployments
     if (/^https:\/\/[a-zA-Z0-9-]+\.(vercel\.app|netlify\.app)$/.test(origin)) {
       return callback(null, true);
     }
@@ -79,7 +67,6 @@ const corsOptions: cors.CorsOptions = {
   exposedHeaders: ['Content-Disposition'],
 };
 
-// Mount CORS before other middlewares to handle preflight OPTIONS immediately
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 
@@ -108,9 +95,6 @@ app.get(['/actuator/health', '/api/health', '/health'], (req: Request, res: Resp
 app.use('/api/auth', authRoutes);
 app.use('/auth', authRoutes);
 
-app.use('/api/warehouses', warehouseRoutes);
-app.use('/warehouses', warehouseRoutes);
-
 app.use('/api/products', productRoutes);
 app.use('/products', productRoutes);
 
@@ -127,9 +111,6 @@ app.use('/operations', inventoryRoutes);
 
 app.use('/api/sales', saleRoutes);
 app.use('/sales', saleRoutes);
-
-app.use('/api/transfers', transferRoutes);
-app.use('/transfers', transferRoutes);
 
 app.use('/api/expenses', expenseRoutes);
 app.use('/expenses', expenseRoutes);
@@ -154,9 +135,6 @@ app.use('/api/admin/users', userRoutes);
 app.use('/api/users', userRoutes);
 app.use('/admin/users', userRoutes);
 app.use('/users', userRoutes);
-
-app.use('/api/notifications', notificationRoutes);
-app.use('/notifications', notificationRoutes);
 
 app.use('/api/factures', factureRoutes);
 app.use('/factures', factureRoutes);

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useWarehouseStore } from '../../stores/warehouse.store';
-import { employeeService, salaryService } from '../../services/admin-reports.service';
+import { employeeService } from '../../services/admin-reports.service';
 import type {
   Employee,
   EmployeeStatus,
@@ -21,7 +20,6 @@ import AppInput from '../../components/common/AppInput.vue';
 
 const route = useRoute();
 const router = useRouter();
-const warehouseStore = useWarehouseStore();
 
 const employeeId = computed(() => Number(route.params.id));
 
@@ -43,7 +41,6 @@ const currentPeriodRange = ref<ComputedPeriodRange | null>(null);
 // Edit Modal State
 const showEditModal = ref(false);
 const editForm = ref({
-  warehouseId: 0,
   fullName: '',
   nationalId: '',
   position: '',
@@ -176,7 +173,6 @@ async function updateStatus(newStatus: EmployeeStatus) {
 function openEditModal() {
   if (!employee.value) return;
   editForm.value = {
-    warehouseId: employee.value.warehouseId,
     fullName: employee.value.fullName,
     nationalId: employee.value.nationalId || '',
     position: employee.value.position,
@@ -283,13 +279,6 @@ const totalSalaryLifetime = computed(() => {
           </div>
           <div class="employee-submeta">
             <span class="meta-tag position-tag">{{ employee.position }}</span>
-            <span class="meta-tag warehouse-tag">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                <polyline points="9 22 9 12 15 12 15 22" />
-              </svg>
-              {{ employee.warehouseName }} ({{ employee.warehouseCode || 'WH' }})
-            </span>
             <span v-if="employee.phone" class="meta-tag font-mono">
               📞 {{ employee.phone }}
             </span>
@@ -576,17 +565,15 @@ const totalSalaryLifetime = computed(() => {
         </AppTable>
       </div>
 
-      <!-- Tab 2: Salary History -->
       <div v-if="activeTab === 'salaries'" class="tab-pane">
         <AppTable
           :loading="loadingSalaries"
           :empty="!salaries.length"
           empty-text="Aucun versement de salaire enregistré pour cet employé"
-          :columns-count="7"
+          :columns-count="6"
         >
           <template #header>
             <th>Période (Mois)</th>
-            <th>Entrepôt</th>
             <th>Salaire de Base</th>
             <th>Prime Performance</th>
             <th>Prime Congé / Supp.</th>
@@ -596,7 +583,6 @@ const totalSalaryLifetime = computed(() => {
           <template #body>
             <tr v-for="sal in salaries" :key="sal.id">
               <td class="font-mono font-bold">{{ sal.period }}</td>
-              <td>{{ sal.warehouseName }}</td>
               <td class="font-mono">{{ formatCurrency(sal.baseSalary) }}</td>
               <td class="font-mono text-muted">{{ formatCurrency(sal.bonus1) }}</td>
               <td class="font-mono text-muted">{{ formatCurrency(sal.bonus2) }}</td>
@@ -627,11 +613,7 @@ const totalSalaryLifetime = computed(() => {
           </div>
 
           <div class="dossier-card">
-            <h4 class="dossier-title">Affectation & Contrat</h4>
-            <div class="dossier-row">
-              <span class="dossier-label">Entrepôt Actuel</span>
-              <strong class="dossier-val">{{ employee?.warehouseName }} ({{ employee?.warehouseCode }})</strong>
-            </div>
+            <h4 class="dossier-title">Contrat RH</h4>
             <div class="dossier-row">
               <span class="dossier-label">Poste / Fonction</span>
               <strong class="dossier-val">{{ employee?.position }}</strong>
@@ -668,24 +650,13 @@ const totalSalaryLifetime = computed(() => {
       </div>
 
       <form class="modal-form" @submit.prevent="handleSaveEdit">
-        <div class="form-row">
-          <div class="app-input-group">
-            <label class="input-label">Entrepôt d'Affectation</label>
-            <select v-model.number="editForm.warehouseId" class="app-select" required>
-              <option v-for="w in warehouseStore.allWarehousesFormatted" :key="w.id" :value="w.id">
-                {{ w.label }} ({{ w.code }})
-              </option>
-            </select>
-          </div>
-
-          <div class="app-input-group">
-            <label class="input-label">Statut RH</label>
-            <select v-model="editForm.status" class="app-select" required>
-              <option v-for="st in statusOptions" :key="st.value" :value="st.value">
-                {{ st.label }}
-              </option>
-            </select>
-          </div>
+        <div class="app-input-group">
+          <label class="input-label">Statut RH</label>
+          <select v-model="editForm.status" class="app-select" required>
+            <option v-for="st in statusOptions" :key="st.value" :value="st.value">
+              {{ st.label }}
+            </option>
+          </select>
         </div>
 
         <div class="form-row">

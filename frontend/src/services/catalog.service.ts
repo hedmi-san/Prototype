@@ -1,5 +1,5 @@
 import api from './api';
-import type { ApiResponse, Warehouse, Product, ProductQueryParams, PaginatedData } from '../types';
+import type { ApiResponse, Product, ProductQueryParams, PaginatedData } from '../types';
 import { downloadCsvResponse } from '../utils/export';
 
 function normalizePaginatedResponse<T>(data: any): PaginatedData<T> {
@@ -17,25 +17,6 @@ function normalizePaginatedResponse<T>(data: any): PaginatedData<T> {
     },
   };
 }
-
-export const warehouseService = {
-  async getWarehouses(): Promise<Warehouse[]> {
-    const response = await api.get<ApiResponse<Warehouse[]>>('/warehouses');
-    return response.data.data;
-  },
-  async getWarehouseById(id: number): Promise<Warehouse> {
-    const response = await api.get<ApiResponse<Warehouse>>(`/warehouses/${id}`);
-    return response.data.data;
-  },
-  async createWarehouse(data: Partial<Warehouse>): Promise<Warehouse> {
-    const response = await api.post<ApiResponse<Warehouse>>('/warehouses', data);
-    return response.data.data;
-  },
-  async updateWarehouse(id: number, data: Partial<Warehouse>): Promise<Warehouse> {
-    const response = await api.put<ApiResponse<Warehouse>>(`/warehouses/${id}`, data);
-    return response.data.data;
-  }
-};
 
 function formatQueryParams(params?: ProductQueryParams): Record<string, any> | undefined {
   if (!params) return undefined;
@@ -91,20 +72,15 @@ export const productService = {
     });
     downloadCsvResponse(response, `produits_${new Date().toISOString().split('T')[0]}.csv`);
   },
-  async importBatch(warehouseId: number, items: any[]): Promise<{
+  async importBatch(items: any[]): Promise<{
     processed: number;
     created: number;
     existing: number;
     stockUpdated: number;
-    warehouseId: number;
-    warehouseName: string;
   }> {
     const response = await api.post<ApiResponse<any>>('/products/import-batch', {
-      warehouseId,
       items,
     });
     return response.data.data;
-  }
+  },
 };
-
-

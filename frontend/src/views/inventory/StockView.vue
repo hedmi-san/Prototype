@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import { useProductStore } from '../../stores/product.store';
 import { inventoryService } from '../../services/operations.service';
 import type { Stock, StockStatusCounts, Product } from '../../types';
@@ -17,7 +16,6 @@ import ProductDocumentModal from '../../components/products/ProductDocumentModal
 import ProductImportModal from '../../components/products/ProductImportModal.vue';
 
 const authStore = useAuthStore();
-const warehouseStore = useWarehouseStore();
 const productStore = useProductStore();
 
 const stockList = ref<Stock[]>([]);
@@ -49,7 +47,6 @@ const counts = ref<StockStatusCounts>({
 // Adjustment Modal State
 const showAdjustModal = ref(false);
 const adjustForm = ref({
-  warehouseId: 0,
   productId: 0,
   quantity: 0,
   reason: '',
@@ -59,13 +56,11 @@ const adjustStockTarget = ref<Stock | null>(null);
 // Initial Stock Receipt Modal State
 const showReceiptModal = ref(false);
 const receiptForm = ref<{
-  warehouseId: number;
   productId: number | null;
   quantity: number;
   reference: string;
   notes: string;
 }>({
-  warehouseId: 0,
   productId: null,
   quantity: 10,
   reference: '',
@@ -126,12 +121,6 @@ function onDocumentClick(event: MouseEvent) {
   }
 }
 
-// Watch warehouse changes to refresh
-watch(() => authStore.activeWarehouseId, async () => {
-  page.value = 1;
-  await fetchStock();
-});
-
 // Watch status filter tab changes
 watch(statusFilter, async () => {
   page.value = 1;
@@ -157,7 +146,6 @@ async function fetchStock() {
   loading.value = true;
   try {
     const res = await inventoryService.getStock({
-      warehouseId: authStore.activeWarehouseId || undefined,
       status: statusFilter.value !== 'all' ? statusFilter.value : undefined,
       search: searchQuery.value.trim() || undefined,
       page: page.value,
@@ -229,7 +217,6 @@ async function getTargetProductsForAction(
   if (scope === 'selection' && selectedStockIds.value.size > 0) {
     const selectedIds = Array.from(selectedStockIds.value);
     const res = await inventoryService.getStock({
-      warehouseId: authStore.activeWarehouseId || undefined,
       ids: selectedIds,
       limit: selectedIds.length,
     });
@@ -242,7 +229,6 @@ async function getTargetProductsForAction(
 
   // All filtered stock items
   const allRes = await inventoryService.getStock({
-    warehouseId: authStore.activeWarehouseId || undefined,
     status: statusFilter.value !== 'all' ? statusFilter.value : undefined,
     search: searchQuery.value.trim() || undefined,
     limit: 1000,
@@ -274,12 +260,10 @@ async function handleExportCsv(scope: 'all' | 'selection') {
   try {
     if (scope === 'selection' && selectedStockIds.value.size > 0) {
       await inventoryService.exportStockCsv({
-        warehouseId: authStore.activeWarehouseId || undefined,
         ids: Array.from(selectedStockIds.value),
       });
     } else {
       await inventoryService.exportStockCsv({
-        warehouseId: authStore.activeWarehouseId || undefined,
         status: statusFilter.value !== 'all' ? statusFilter.value : undefined,
         search: searchQuery.value.trim() || undefined,
       });
@@ -312,7 +296,6 @@ function handleSelectionAction(type: 'csv' | 'price_list' | 'catalog') {
 function openAdjustModal(stock: Stock) {
   adjustStockTarget.value = stock;
   adjustForm.value = {
-    warehouseId: stock.warehouseId,
     productId: stock.productId,
     quantity: 0,
     reason: '',
@@ -323,7 +306,6 @@ function openAdjustModal(stock: Stock) {
 
 async function openReceiptModal() {
   receiptForm.value = {
-    warehouseId: authStore.activeWarehouseId || warehouseStore.warehouses[0]?.id || 1,
     productId: null,
     quantity: 10,
     reference: `REC-${Date.now().toString().slice(-6)}`,
@@ -332,7 +314,6 @@ async function openReceiptModal() {
   errorMessage.value = '';
   showReceiptModal.value = true;
 
-  // Smart loading: Defer products catalog fetching until receipt modal is actually opened
   if (!productStore.products.length) {
     productStore.fetchProducts().catch((err) => console.error('Failed to preload products in modal', err));
   }
@@ -379,7 +360,6 @@ async function handleSaveReceipt() {
   errorMessage.value = '';
   try {
     await inventoryService.receiveInitialStock({
-      warehouseId: receiptForm.value.warehouseId,
       productId: receiptForm.value.productId,
       quantity: receiptForm.value.quantity,
       reference: receiptForm.value.reference,
@@ -401,7 +381,7 @@ async function handleSaveReceipt() {
     <div class="page-header">
       <div>
         <h1 class="page-title">Gestion des Stocks & Inventaire</h1>
-        <p class="text-muted">Niveaux de stocks physiques, réservés et disponibles en temps réel</p>
+        <p class="text-muted">Niveaux de stock disponibles en temps réel</p>
       </div>
       <div class="header-actions">
         <!-- Overflow Export Menu for whole stock list (only when no active selection) -->
@@ -596,7 +576,7 @@ async function handleSaveReceipt() {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Rechercher par référence, désignation, marque, entrepôt..."
+          placeholder="Rechercher par référence, désignation, marque..."
           class="search-input"
           @input="onSearchInput"
         />
@@ -616,7 +596,7 @@ async function handleSaveReceipt() {
     </div>
 
     <!-- Stock Table -->
-    <AppTable :loading="loading" :empty="!stockList.length" empty-text="Aucun enregistrement de stock trouvé" :columns-count="10">
+    <AppTable :loading="loading" :empty="!stockList.length" empty-text="Aucun enregistrement de stock trouvé" :columns-count="8">
       <template #header>
         <th class="col-checkbox">
           <input
@@ -628,13 +608,11 @@ async function handleSaveReceipt() {
             @change="toggleSelectAllCurrentPage"
           />
         </th>
-        <th>Entrepôt</th>
         <th>Référence</th>
         <th>Produit</th>
-        <th>Stock Physique</th>
+        <th>Quantité en Stock</th>
         <th>Nombre de Cartons</th>
-        <th>Réservé</th>
-        <th>Disponible</th>
+        <th>Statut</th>
         <th>Valorisation</th>
         <th>Actions</th>
       </template>
@@ -652,10 +630,6 @@ async function handleSaveReceipt() {
               @change="toggleSelectStock(stock.id)"
             />
           </td>
-          <td>
-            <strong>{{ stock.warehouseName }}</strong>
-            <span class="text-caption" style="display: block;">{{ stock.warehouseCode }}</span>
-          </td>
           <td class="font-mono font-bold">{{ stock.productReference }}</td>
           <td>
             <strong>{{ stock.productName }}</strong>
@@ -672,28 +646,28 @@ async function handleSaveReceipt() {
             </template>
             <span v-else class="text-muted">—</span>
           </td>
-          <td class="font-mono text-muted">
-            <span v-if="stock.reservedQuantity > 0" class="reserved-pill">
-              {{ formatNumber(stock.reservedQuantity) }} réservé(s)
-            </span>
-            <span v-else>0</span>
-          </td>
           <td>
             <div class="available-cell">
-              <span class="font-mono font-bold">{{ formatNumber(stock.availableQuantity) }}</span>
               <AppBadge
-                v-if="stock.availableQuantity === 0"
+                v-if="stock.physicalQuantity === 0"
                 variant="danger"
                 size="sm"
               >
                 RUPTURE
               </AppBadge>
               <AppBadge
-                v-else-if="stock.availableQuantity <= (stock.minStockAlert ?? 1)"
+                v-else-if="stock.physicalQuantity <= (stock.minStockAlert ?? 1)"
                 variant="warning"
                 size="sm"
               >
                 FAIBLE
+              </AppBadge>
+              <AppBadge
+                v-else
+                variant="success"
+                size="sm"
+              >
+                EN STOCK
               </AppBadge>
             </div>
           </td>
@@ -748,20 +722,12 @@ async function handleSaveReceipt() {
       <div class="modal-form">
         <div class="adjust-info-box">
           <div class="info-item">
-            <span class="info-label">Entrepôt :</span>
-            <strong>{{ adjustStockTarget?.warehouseName }}</strong>
-          </div>
-          <div class="info-item">
             <span class="info-label">Produit :</span>
             <strong>{{ adjustStockTarget?.productName }}</strong>
           </div>
           <div class="info-item">
-            <span class="info-label">Stock Physique Actuel :</span>
+            <span class="info-label">Stock Actuel :</span>
             <strong class="font-mono">{{ adjustStockTarget?.physicalQuantity }}</strong>
-          </div>
-          <div class="info-item">
-            <span class="info-label">Stock Disponible :</span>
-            <strong class="font-mono">{{ adjustStockTarget?.availableQuantity }}</strong>
           </div>
         </div>
 
@@ -804,15 +770,6 @@ async function handleSaveReceipt() {
       </div>
 
       <div class="modal-form">
-        <div class="app-input-group">
-          <label class="input-label">Entrepôt Destinataire <span class="required-star">*</span></label>
-          <select v-model="receiptForm.warehouseId" class="app-select" required>
-            <option v-for="wh in warehouseStore.warehouses" :key="wh.id" :value="wh.id">
-              {{ wh.name }} ({{ wh.code }})
-            </option>
-          </select>
-        </div>
-
         <AppProductCombobox
           v-model="receiptForm.productId"
           label="Sélectionner le Produit"
@@ -854,10 +811,8 @@ async function handleSaveReceipt() {
       </template>
     </AppModal>
 
-    <!-- Excel Bulk Product & Stock Import Modal -->
     <ProductImportModal
       v-model="showImportModal"
-      :initial-warehouse-id="authStore.user?.warehouseId || 0"
       @success="onImportSuccess"
     />
   </div>

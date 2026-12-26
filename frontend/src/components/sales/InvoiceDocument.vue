@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
 import type { Sale } from '../../types';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import { useCompanyStore } from '../../stores/company.store';
 import { generateBarcodeSvg, formatTradeBarcode } from '../../utils/barcode';
 import {
@@ -14,7 +13,6 @@ import {
 interface Props {
   sale: Sale;
   companyName?: string;
-  warehouseNameOverride?: string;
   phoneNumbers?: string;
   documentType?: string;
   solde?: string;
@@ -24,7 +22,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   companyName: '',
-  warehouseNameOverride: '',
   phoneNumbers: '',
   documentType: 'Vente',
   solde: '0.00',
@@ -32,75 +29,23 @@ const props = withDefaults(defineProps<Props>(), {
   printDate: () => new Date(),
 });
 
-const warehouseStore = useWarehouseStore();
 const companyStore = useCompanyStore();
 
 onMounted(async () => {
-  const tasks: Promise<any>[] = [];
-  if (warehouseStore.warehouses.length === 0) {
-    tasks.push(
-      warehouseStore.fetchWarehouses().catch((e) => {
-        console.error('Failed to load warehouses in InvoiceDocument', e);
-      })
-    );
-  }
   if (!companyStore.loadedFull) {
-    tasks.push(companyStore.fetchCompanyProfile());
-  }
-  if (tasks.length > 0) {
-    await Promise.all(tasks);
+    await companyStore.fetchCompanyProfile();
   }
 });
 
 const effectiveCompanyName = computed(() => props.companyName || companyStore.legalName);
 
-const useShowroomHeader = computed(() => {
-  return Boolean(
-    companyStore.profile.showroomPrefixEnabled &&
-    warehouseStore.activeWarehouses.length > 1
-  );
-});
-
 const headerSubheading = computed(() => {
-  if (props.warehouseNameOverride && props.warehouseNameOverride.trim().length > 0) {
-    const name = props.warehouseNameOverride.trim().toUpperCase();
-    if (!useShowroomHeader.value) return props.warehouseNameOverride.trim();
-    return name.includes('SHOWROOM') ? name : `SHOWROOM ${name}`;
-  }
-
-  if (useShowroomHeader.value) {
-    if (props.sale?.warehouseName && props.sale.warehouseName.trim().length > 0) {
-      const name = props.sale.warehouseName.trim().toUpperCase();
-      return name.includes('SHOWROOM') ? name : `SHOWROOM ${name}`;
-    }
-    const wh = warehouseStore.warehouses.find((w) => w.id === props.sale?.warehouseId);
-    if (wh?.name && wh.name.trim().length > 0) {
-      const name = wh.name.trim().toUpperCase();
-      return name.includes('SHOWROOM') ? name : `SHOWROOM ${name}`;
-    }
-  }
-
   return companyStore.profile.address?.trim() || '';
 });
 
 const displayedPhoneNumbers = computed(() => {
   if (props.phoneNumbers && props.phoneNumbers.trim().length > 0) {
     return props.phoneNumbers.trim();
-  }
-  if (useShowroomHeader.value) {
-    if (props.sale?.warehousePhone && props.sale.warehousePhone.trim().length > 0) {
-      return props.sale.warehousePhone.trim();
-    }
-    const wh = warehouseStore.warehouses.find((w) => w.id === props.sale?.warehouseId);
-    if (wh?.phone && wh.phone.trim().length > 0) {
-      return wh.phone.trim();
-    }
-    if (wh?.contactNumber && wh.contactNumber.trim().length > 0) {
-      return wh.contactNumber.trim();
-    }
-    if ((wh as any)?.contact_number && (wh as any).contact_number.trim().length > 0) {
-      return (wh as any).contact_number.trim();
-    }
   }
   return companyStore.profile.phone?.trim() || '';
 });

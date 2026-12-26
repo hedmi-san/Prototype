@@ -153,7 +153,7 @@ function onImportSuccess() {
             <polyline points="7 10 12 15 17 10" />
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
-          Importer (Multi-Dépôt)
+          Importer (Excel)
         </AppButton>
         <AppButton variant="secondary" @click="openPaymentModal()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

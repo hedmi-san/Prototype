@@ -23,7 +23,6 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const isAll = req.query.all === 'true' || req.query.all === '1';
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 25));
-    const offset = (page - 1) * limit;
 
     const search = (req.query.search as string | undefined)?.trim();
     const brand = (req.query.brand as string | undefined)?.trim();
@@ -67,7 +66,6 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
 
     const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
 
-    // If 'all' is explicitly requested (e.g. for internal combobox lookups)
     if (isAll) {
       const allSql = `SELECT * FROM products ${whereSql} ORDER BY name ASC, id ASC`;
       const result = await query(allSql, params);
@@ -91,7 +89,6 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
       return sendSuccess(res, products);
     }
 
-    // Paginated flow
     const countSql = `SELECT COUNT(*) as count FROM products ${whereSql}`;
     const countRes = await query(countSql, params);
     const total = Number(countRes.rows[0]?.count || 0);
@@ -101,7 +98,6 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const effectiveOffset = (page - 1) * effectiveLimit;
     const totalPages = Math.ceil(total / effectiveLimit) || 1;
 
-    // Sorting column mapping
     let orderColumn = 'id';
     if (sortBy === 'name') orderColumn = 'name';
     else if (sortBy === 'salePrice') orderColumn = 'sale_price';
@@ -146,7 +142,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
       items,
       pagination: {
         page,
-        limit,
+        limit: effectiveLimit,
         total,
         totalPages,
       },
@@ -277,7 +273,6 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: Auth
     const validBoxSize = Math.max(0, Number(boxSize) || 0);
     const validMinStockAlert = minStockAlert !== undefined ? Math.max(0, parseInt(minStockAlert, 10) || 0) : 1;
     const validTva = tva !== undefined ? Math.max(0, Number(tva) || 0) : 19.0;
-
     const validFacturePrice = facturePrice !== undefined && facturePrice !== null && facturePrice !== '' ? Number(facturePrice) : null;
 
     const insertRes = await query(`
@@ -418,31 +413,6 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
 
 router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
   try {
-    const rawWarehouseId = req.body.warehouseId;
-    let targetWarehouseId = Number(rawWarehouseId);
-
-    // Strict warehouse scoping: Managers can ONLY import to their assigned warehouse
-    if (req.user?.role === 'MANAGER') {
-      if (!req.user.warehouseId) {
-        return sendError(res, 'Manager has no assigned warehouse', 403);
-      }
-      targetWarehouseId = Number(req.user.warehouseId);
-    }
-
-    if (!targetWarehouseId || isNaN(targetWarehouseId) || targetWarehouseId <= 0) {
-      return sendError(res, 'A valid target warehouseId is required', 400);
-    }
-
-    // Verify warehouse exists
-    const whRes = await query('SELECT id, name, code, active FROM warehouses WHERE id = $1', [targetWarehouseId]);
-    const warehouse = whRes.rows[0];
-    if (!warehouse) {
-      return sendError(res, `Warehouse not found with id ${targetWarehouseId}`, 404);
-    }
-    if (!warehouse.active) {
-      return sendError(res, `Warehouse "${warehouse.name}" is inactive`, 400);
-    }
-
     const items = req.body.items;
     if (!Array.isArray(items) || items.length === 0) {
       return sendError(res, 'items array is required and must not be empty', 400);
@@ -452,7 +422,6 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
       return sendError(res, 'Batch exceeds maximum allowed size of 2,500 items per request', 400);
     }
 
-    // Clean and sanitize incoming items, deduplicating by code (last row wins)
     const sanitizedMap = new Map<string, {
       reference: string;
       name: string;
@@ -475,7 +444,6 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
       const name = String(item.name || item.designation || '').trim() || `Produit ${ref}`;
       const brand = String(item.brand || '').trim() || configuredDefaultBrand;
 
-      // Parse stock safely: if text (like 'TOURNEVIS'), NaN, or negative, clamp to 0
       let stock = 0;
       if (item.stock !== undefined && item.stock !== null && item.stock !== '') {
         const parsed = typeof item.stock === 'number'
@@ -486,7 +454,6 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
         }
       }
 
-      // Parse prices
       let purchasePrice = 0.0;
       if (item.purchasePrice !== undefined && item.purchasePrice !== null && item.purchasePrice !== '') {
         const parsed = typeof item.purchasePrice === 'number'
@@ -545,9 +512,7 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
       return sendError(res, 'No valid items with non-empty reference code found in batch', 400);
     }
 
-    // Execute batch within a single atomic PostgreSQL transaction
     const result = await runTransaction(async (client) => {
-      // Step 1: Bulk insert new products (ON CONFLICT DO NOTHING preserves master catalog for existing products)
       const refs = cleanItems.map((i) => i.reference);
       const names = cleanItems.map((i) => i.name);
       const brands = cleanItems.map((i) => i.brand);
@@ -584,14 +549,13 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
       ]);
       const newlyCreatedCount = insertProductsRes.rowCount || 0;
 
-      // Step 2: Query product IDs and previous stock levels for the target warehouse
       const lookupSql = `
         SELECT p.id, p.reference, COALESCE(s.physical_quantity, 0) as current_qty
         FROM products p
-        LEFT JOIN stock s ON s.product_id = p.id AND s.warehouse_id = $1
-        WHERE p.reference = ANY($2::varchar[])
+        LEFT JOIN stock s ON s.product_id = p.id
+        WHERE p.reference = ANY($1::varchar[])
       `;
-      const lookupRes = await client.query(lookupSql, [targetWarehouseId, refs]);
+      const lookupRes = await client.query(lookupSql, [refs]);
       const productLookup = new Map<string, { id: number; currentQty: number }>();
       for (const row of lookupRes.rows) {
         productLookup.set(row.reference, {
@@ -600,7 +564,6 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
         });
       }
 
-      // Prepare bulk stock upsert arrays
       const stockProductIds: number[] = [];
       const stockQuantities: number[] = [];
       const movementProductIds: number[] = [];
@@ -613,7 +576,6 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
         stockProductIds.push(info.id);
         stockQuantities.push(item.stock);
 
-        // Record stock movement if there is incoming physical stock or a delta
         const qtyDiff = item.stock - info.currentQty;
         if (item.stock > 0 || qtyDiff !== 0) {
           movementProductIds.push(info.id);
@@ -621,29 +583,27 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
         }
       }
 
-      // Step 3: Bulk upsert stock records for the warehouse
       if (stockProductIds.length > 0) {
         const upsertStockSql = `
-          INSERT INTO stock (warehouse_id, product_id, physical_quantity, reserved_quantity, updated_at)
-          SELECT $1, u.product_id, u.qty, 0, NOW()
-          FROM UNNEST($2::int[], $3::int[]) AS u(product_id, qty)
-          ON CONFLICT (warehouse_id, product_id)
+          INSERT INTO stock (product_id, physical_quantity, updated_at)
+          SELECT u.product_id, u.qty, NOW()
+          FROM UNNEST($1::int[], $2::int[]) AS u(product_id, qty)
+          ON CONFLICT (product_id)
           DO UPDATE SET
             physical_quantity = EXCLUDED.physical_quantity,
             updated_at = NOW()
         `;
-        await client.query(upsertStockSql, [targetWarehouseId, stockProductIds, stockQuantities]);
+        await client.query(upsertStockSql, [stockProductIds, stockQuantities]);
       }
 
-      // Step 4: Bulk insert stock movements for audit traceability
       if (movementProductIds.length > 0) {
         const insertMovementsSql = `
-          INSERT INTO stock_movements (warehouse_id, product_id, movement_type, quantity_change, reference, notes, created_at)
-          SELECT $1, u.product_id, 'INITIAL_STOCK', u.qty_diff, 'IMPORT-EXCEL', 'Import initial stock depuis Excel', NOW()
-          FROM UNNEST($2::int[], $3::int[]) AS u(product_id, qty_diff)
+          INSERT INTO stock_movements (product_id, movement_type, quantity_change, reference, notes, created_at)
+          SELECT u.product_id, 'INITIAL_STOCK', u.qty_diff, 'IMPORT-EXCEL', 'Import initial stock depuis Excel', NOW()
+          FROM UNNEST($1::int[], $2::int[]) AS u(product_id, qty_diff)
           WHERE u.qty_diff != 0
         `;
-        await client.query(insertMovementsSql, [targetWarehouseId, movementProductIds, movementQtyChanges]);
+        await client.query(insertMovementsSql, [movementProductIds, movementQtyChanges]);
       }
 
       return {
@@ -658,15 +618,11 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
       req.user,
       'EXCEL_IMPORT_BATCH',
       'STOCK',
-      String(targetWarehouseId),
-      `Imported batch of ${result.processed} items into ${warehouse.name} (${result.created} created, ${result.existing} matched existing)`
+      'STORE',
+      `Imported batch of ${result.processed} items (${result.created} created, ${result.existing} matched existing)`
     );
 
-    return sendSuccess(res, {
-      ...result,
-      warehouseId: targetWarehouseId,
-      warehouseName: warehouse.name,
-    }, 'Batch imported successfully');
+    return sendSuccess(res, result, 'Batch imported successfully');
   } catch (err: any) {
     return sendError(res, err.message, 500);
   }

@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   console.log(q2.rows);
 
   const q3 = await query(`
-    SELECT id, invoice_number, warehouse_id, total_amount, paid_amount, status, created_at::date as created_d, sale_date::date as sale_d
+    SELECT id, invoice_number, total_amount, paid_amount, status, created_at::date as created_d, sale_date::date as sale_d
     FROM sales
     WHERE status = 'COMPLETED' AND created_at::date >= '2026-09-01' AND created_at::date <= '2026-09-30'
     ORDER BY id DESC

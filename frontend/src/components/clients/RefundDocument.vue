@@ -86,10 +86,10 @@ function handlePrint() {
           <div class="company-block">
             <h1 class="company-name">{{ effectiveCompanyName }}</h1>
             <p v-if="effectiveCompanySubtitle" class="company-subtitle">{{ effectiveCompanySubtitle }}</p>
-            <div class="warehouse-details">
-              <span><strong>Dépôt / Caisse :</strong> {{ refund.warehouseName || refund.warehouseCode || 'Principal' }}</span>
-              <span v-if="refund.warehouseLocation"> — {{ refund.warehouseLocation }}</span>
-              <span v-if="refund.warehousePhone"> | Tél : {{ refund.warehousePhone }}</span>
+            <div v-if="companyStore.profile.address || companyStore.profile.phone" class="warehouse-details">
+              <span v-if="companyStore.profile.address">{{ companyStore.profile.address }}</span>
+              <span v-if="companyStore.profile.address && companyStore.profile.phone"> | </span>
+              <span v-if="companyStore.profile.phone">Tél : {{ companyStore.profile.phone }}</span>
             </div>
           </div>
           <div class="voucher-meta-block">

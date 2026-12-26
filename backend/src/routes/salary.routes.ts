@@ -1,15 +1,13 @@
 import { Router } from 'express';
 import { query } from '../db/database.js';
 import { sendSuccess, sendError } from '../common/response.js';
-import { authenticate, requireRole, AuthRequest, logAudit, validateWarehouseScope, enforceWarehouseScope } from '../middleware/auth.js';
+import { authenticate, requireRole, AuthRequest, logAudit } from '../middleware/auth.js';
 
 const router = Router();
 
 // GET / - List salaries with period filtering, search, and pagination
 router.get('/', authenticate, async (req: AuthRequest, res) => {
   try {
-    const requestedWarehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
-    const warehouseId = enforceWarehouseScope(req.user, requestedWarehouseId);
     const period = req.query.period as string | undefined;
     const startDate = req.query.startDate as string | undefined;
     const endDate = req.query.endDate as string | undefined;
@@ -21,16 +19,10 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     let baseFromWhere = `
       FROM salaries s
       JOIN employees e ON s.employee_id = e.id
-      JOIN warehouses w ON s.warehouse_id = w.id
     `;
 
     const params: any[] = [];
     const conditions: string[] = [];
-
-    if (warehouseId) {
-      params.push(warehouseId);
-      conditions.push(`s.warehouse_id = $${params.length}`);
-    }
 
     if (period) {
       params.push(period);
@@ -48,17 +40,15 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     if (search) {
       const p1 = params.length + 1;
       const p2 = params.length + 2;
-      const p3 = params.length + 3;
-      conditions.push(`(e.full_name ILIKE $${p1} OR w.name ILIKE $${p2} OR s.period ILIKE $${p3})`);
+      conditions.push(`(e.full_name ILIKE $${p1} OR s.period ILIKE $${p2})`);
       const searchPattern = `%${search}%`;
-      params.push(searchPattern, searchPattern, searchPattern);
+      params.push(searchPattern, searchPattern);
     }
 
     if (conditions.length > 0) {
       baseFromWhere += ' WHERE ' + conditions.join(' AND ');
     }
 
-    // Count and total summary
     const countQuery = `
       SELECT COUNT(*) as count, COALESCE(SUM(s.total_amount), 0) as total_disbursed
       ${baseFromWhere}
@@ -67,14 +57,12 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const total = Number(countRes.rows[0]?.count || 0);
     const totalDisbursed = Number(countRes.rows[0]?.total_disbursed || 0);
 
-    // Paginated rows query
     const selectParams = [...params, limit, offset];
     const limitIdx = selectParams.length - 1;
     const offsetIdx = selectParams.length;
 
     const selectQuery = `
       SELECT s.id, s.employee_id, e.full_name as employee_name, e.position as employee_position,
-             s.warehouse_id, w.name as warehouse_name,
              s.period, s.base_salary, s.bonus1, s.bonus2, s.total_amount,
              s.payment_date, s.created_at
       ${baseFromWhere}
@@ -88,8 +76,6 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
       employeeId: s.employee_id,
       employeeName: s.employee_name,
       employeePosition: s.employee_position,
-      warehouseId: s.warehouse_id,
-      warehouseName: s.warehouse_name,
       period: s.period,
       baseSalary: Number(s.base_salary),
       bonus1: Number(s.bonus1),
@@ -112,13 +98,12 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
       },
     });
   } catch (err: any) {
-    const isAccessDenied = err.message?.includes('Access denied');
-    return sendError(res, err.message, isAccessDenied ? 403 : 500);
+    return sendError(res, err.message, 500);
   }
 });
 
-// POST / - Create salary disbursement (ADMIN, SUPER_MANAGER, MANAGER, ACCOUNTANT)
-router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
+// POST / - Create salary disbursement
+router.post('/', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
   try {
     const { employeeId, period, baseSalary, bonus1, bonus2, paymentDate } = req.body;
     if (!employeeId || !period) {
@@ -128,21 +113,6 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
     const employeeRes = await query('SELECT * FROM employees WHERE id = $1', [employeeId]);
     const employee = employeeRes.rows[0];
     if (!employee) return sendError(res, `Employee not found with id ${employeeId}`, 404);
-
-    if (req.user) {
-      try {
-        validateWarehouseScope(req.user, employee.warehouse_id);
-      } catch (err: any) {
-        return sendError(res, err.message, 403);
-      }
-    }
-
-    // Validate that employee warehouse is active
-    const whRes = await query('SELECT id, name, active FROM warehouses WHERE id = $1', [employee.warehouse_id]);
-    const targetWh = whRes.rows[0];
-    if (!targetWh || !targetWh.active) {
-      return sendError(res, `Impossible d'enregistrer un salaire : l'entrepôt (${targetWh ? targetWh.name : employee.warehouse_id}) est inactif`, 400);
-    }
 
     const existingRes = await query('SELECT id FROM salaries WHERE employee_id = $1 AND period = $2', [employeeId, period]);
     if (existingRes.rowCount && existingRes.rowCount > 0) {
@@ -155,12 +125,11 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
     const total = bSalary + b1 + b2;
 
     const insertRes = await query(`
-      INSERT INTO salaries (employee_id, warehouse_id, period, base_salary, bonus1, bonus2, total_amount, payment_date)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      INSERT INTO salaries (employee_id, period, base_salary, bonus1, bonus2, total_amount, payment_date)
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
       RETURNING *
     `, [
       employeeId,
-      employee.warehouse_id,
       period,
       bSalary,
       b1,
@@ -170,43 +139,27 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
     ]);
 
     const salary = insertRes.rows[0];
-    await logAudit(req.user, 'SALARY_PAID', 'SALARY', salary.id, `Processed salary of ${total} DZD for ${employee.full_name} (${period})`, employee.warehouse_id);
+    await logAudit(req.user, 'SALARY_PAID', 'SALARY', salary.id, `Processed salary of ${total} DZD for ${employee.full_name} (${period})`);
     return sendSuccess(res, salary, 'Salary recorded successfully', 201);
   } catch (err: any) {
     return sendError(res, err.message, 500);
   }
 });
 
-// PUT /:id - Update salary record (ADMIN, SUPER_MANAGER, MANAGER only)
-router.put('/:id', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'), async (req: AuthRequest, res) => {
+// PUT /:id - Update salary record
+router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     const { period, baseSalary, bonus1, bonus2, paymentDate } = req.body;
 
     const currentRes = await query(`
-      SELECT s.*, e.full_name as employee_name, w.name as warehouse_name
+      SELECT s.*, e.full_name as employee_name
       FROM salaries s
       JOIN employees e ON s.employee_id = e.id
-      JOIN warehouses w ON s.warehouse_id = w.id
       WHERE s.id = $1
     `, [id]);
     const current = currentRes.rows[0];
     if (!current) return sendError(res, `Salary record not found with id ${id}`, 404);
-
-    if (req.user) {
-      try {
-        validateWarehouseScope(req.user, current.warehouse_id);
-      } catch (err: any) {
-        return sendError(res, err.message, 403);
-      }
-    }
-
-    // Validate warehouse active status
-    const whRes = await query('SELECT id, name, active FROM warehouses WHERE id = $1', [current.warehouse_id]);
-    const targetWh = whRes.rows[0];
-    if (!targetWh || !targetWh.active) {
-      return sendError(res, `Impossible de modifier ce versement : l'entrepôt (${targetWh ? targetWh.name : current.warehouse_id}) est inactif`, 400);
-    }
 
     const updatedPeriod = period ? String(period).trim() : current.period;
     if (updatedPeriod !== current.period) {
@@ -248,7 +201,6 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'
       'SALARY',
       id,
       `Updated salary of ${current.employee_name} (${updatedPeriod}) to ${updatedTotal} DZD`,
-      current.warehouse_id,
       JSON.stringify(current),
       JSON.stringify(updated)
     );
@@ -257,8 +209,6 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'
       id: updated.id,
       employeeId: updated.employee_id,
       employeeName: current.employee_name,
-      warehouseId: updated.warehouse_id,
-      warehouseName: current.warehouse_name,
       period: updated.period,
       baseSalary: Number(updated.base_salary),
       bonus1: Number(updated.bonus1),
@@ -272,27 +222,18 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'
   }
 });
 
-// DELETE /:id - Delete salary record (ADMIN, SUPER_MANAGER, MANAGER only)
-router.delete('/:id', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER'), async (req: AuthRequest, res) => {
+// DELETE /:id - Delete salary record
+router.delete('/:id', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     const currentRes = await query(`
-      SELECT s.*, e.full_name as employee_name, w.name as warehouse_name
+      SELECT s.*, e.full_name as employee_name
       FROM salaries s
       JOIN employees e ON s.employee_id = e.id
-      JOIN warehouses w ON s.warehouse_id = w.id
       WHERE s.id = $1
     `, [id]);
     const current = currentRes.rows[0];
     if (!current) return sendError(res, `Salary record not found with id ${id}`, 404);
-
-    if (req.user) {
-      try {
-        validateWarehouseScope(req.user, current.warehouse_id);
-      } catch (err: any) {
-        return sendError(res, err.message, 403);
-      }
-    }
 
     await query('DELETE FROM salaries WHERE id = $1', [id]);
     await logAudit(
@@ -301,7 +242,6 @@ router.delete('/:id', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAG
       'SALARY',
       id,
       `Deleted salary record of ${current.employee_name} for period ${current.period} (${current.total_amount} DZD)`,
-      current.warehouse_id,
       JSON.stringify(current),
       null
     );

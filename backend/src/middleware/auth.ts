@@ -26,8 +26,6 @@ export function generateToken(user: UserContext): string {
       username: user.username,
       fullName: user.fullName,
       role: user.role,
-      warehouseId: user.warehouseId,
-      warehouseName: user.warehouseName,
     },
     resolveJwtSecret(),
     { expiresIn: '24h' }
@@ -66,62 +64,21 @@ export function requireRole(...allowedRoles: RoleName[]) {
   };
 }
 
-export function validateWarehouseScope(user: UserContext, requestedWarehouseId?: number): void {
-  if (!requestedWarehouseId) return;
-  if (user.role === 'ADMIN' || user.role === 'SUPER_MANAGER') return;
-  if (Number(user.warehouseId) !== Number(requestedWarehouseId)) {
-    throw new Error(`Access denied: User belongs to warehouse ID ${user.warehouseId}, not ${requestedWarehouseId}`);
-  }
-}
-
-/**
- * Validates that an inter-warehouse transfer can only be initiated from the user's assigned warehouse
- * (unless the user is ADMIN or SUPER_MANAGER).
- */
-export function validateOriginWarehouseScope(user: UserContext | undefined, originWarehouseId: number): void {
-  if (!user) return;
-  if (user.role === 'ADMIN' || user.role === 'SUPER_MANAGER') return;
-  if (Number(user.warehouseId) !== Number(originWarehouseId)) {
-    throw new Error(`Access denied: You can only initiate inter-warehouse transfers from your assigned warehouse (ID ${user.warehouseId})`);
-  }
-}
-
-/**
- * Resolves and validates the effective warehouse scope for list queries.
- * - ADMIN / SUPER_MANAGER: returns requestedWarehouseId or undefined (all).
- * - Scoped roles (MANAGER, ACCOUNTANT, etc.): verifies that requestedWarehouseId matches user's warehouse,
- *   or defaults to user's assigned warehouse.
- */
-export function enforceWarehouseScope(user: UserContext | undefined, requestedWarehouseId?: number): number | undefined {
-  if (!user) {
-    return requestedWarehouseId;
-  }
-  if (user.role === 'ADMIN' || user.role === 'SUPER_MANAGER') {
-    return requestedWarehouseId ? Number(requestedWarehouseId) : undefined;
-  }
-  if (requestedWarehouseId && Number(requestedWarehouseId) !== Number(user.warehouseId)) {
-    throw new Error(`Access denied: User belongs to warehouse ID ${user.warehouseId}, not ${requestedWarehouseId}`);
-  }
-  return user.warehouseId !== null && user.warehouseId !== undefined ? Number(user.warehouseId) : undefined;
-}
-
 export async function logAudit(
   user: UserContext | undefined,
   action: string,
   entityType: string,
   entityId: string | number,
   description: string,
-  warehouseId?: number | null,
   oldValues?: string | null,
   newValues?: string | null
 ): Promise<void> {
   try {
     await query(`
-      INSERT INTO audit_logs (user_id, warehouse_id, action, entity_type, entity_id, old_values, new_values, description, ip_address)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '127.0.0.1')
+      INSERT INTO audit_logs (user_id, action, entity_type, entity_id, old_values, new_values, description, ip_address)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, '127.0.0.1')
     `, [
       user ? user.id : null,
-      warehouseId !== undefined ? warehouseId : (user?.warehouseId || null),
       action,
       entityType,
       String(entityId),

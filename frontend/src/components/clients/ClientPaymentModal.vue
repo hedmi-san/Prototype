@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch } from 'vue';
 import type { Client, Sale } from '../../types';
 import { clientService } from '../../services/client.service';
-import { useWarehouseStore } from '../../stores/warehouse.store';
-import { useAuthStore } from '../../stores/auth.store';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import AppModal from '../common/AppModal.vue';
 import AppButton from '../common/AppButton.vue';
-import AppInput from '../common/AppInput.vue';
 import AppClientCombobox from '../common/AppClientCombobox.vue';
 
 interface Props {
@@ -21,12 +18,8 @@ const emit = defineEmits<{
   (e: 'saved', payment: any): void;
 }>();
 
-const warehouseStore = useWarehouseStore();
-const authStore = useAuthStore();
-
 const clientsList = ref<Client[]>([]);
 const selectedClientId = ref<number | null>(null);
-const selectedWarehouseId = ref<number>(authStore.activeWarehouseId || warehouseStore.warehouses[0]?.id || 1);
 const amount = ref<number>(0);
 const paymentMethod = ref<string>('CASH');
 const referenceNumber = ref('');
@@ -159,7 +152,6 @@ async function submitPayment() {
   try {
     const payload = {
       clientId: selectedClientId.value,
-      warehouseId: selectedWarehouseId.value,
       amount: Number(amount.value),
       paymentMethod: paymentMethod.value,
       referenceNumber: referenceNumber.value.trim() || undefined,
@@ -235,15 +227,6 @@ async function submitPayment() {
             />
             <span class="currency-tag">DZD</span>
           </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Dépôt d'encaissement *</label>
-          <select v-model="selectedWarehouseId" class="form-select">
-            <option v-for="w in warehouseStore.warehouses" :key="w.id" :value="w.id">
-              {{ w.name }} ({{ w.code }})
-            </option>
-          </select>
         </div>
 
         <div class="form-group">

@@ -2,18 +2,16 @@ import { read, utils } from 'xlsx';
 import api from './api';
 import type { ApiResponse } from '../types';
 
-export interface WarehouseFileEntry {
+export interface ImportFileEntry {
   file: File;
-  warehouseId: number;
-  warehouseName: string;
+  sourceLabel: string;
   rowCount?: number;
   status?: 'pending' | 'parsed' | 'error';
   errorMessage?: string;
 }
 
 export interface RawClientRow {
-  warehouseId: number;
-  warehouseName: string;
+  sourceLabel: string;
   rowNumber: number;
   name: string;
   solde: number | string;
@@ -31,8 +29,7 @@ export interface RawClientRow {
 
 export interface NormalizedImportRecord {
   id: number;
-  sourceWarehouseId: number;
-  sourceWarehouseName: string;
+  sourceLabel: string;
   sourceRow: number;
   name: string;
   normName: string;
@@ -56,7 +53,7 @@ export interface NormalizedImportRecord {
 export interface FieldConflict {
   field: 'name' | 'phone' | 'address' | 'activite' | 'rc' | 'art' | 'numFiscal' | 'nis' | 'nif';
   label: string;
-  values: { value: string; warehouseName: string }[];
+  values: { value: string; sourceLabel: string }[];
 }
 
 export interface ConsolidatedCluster {
@@ -110,8 +107,7 @@ function normalizeHeaderKey(h: string): string {
 
 export async function parseClientExcelFile(
   file: File,
-  warehouseId: number,
-  warehouseName: string
+  sourceLabel?: string
 ): Promise<RawClientRow[]> {
   const buffer = await file.arrayBuffer();
   const workbook = read(buffer, { type: 'array' });
@@ -127,7 +123,6 @@ export async function parseClientExcelFile(
     return [];
   }
 
-  // Detect column mapping based on first row
   const firstRow = rawRows[0];
   const detectedCols = Object.keys(firstRow);
 
@@ -177,6 +172,7 @@ export async function parseClientExcelFile(
     throw new Error(`Colonne client introuvable dans ${file.name}. Veuillez vérifier les en-têtes.`);
   }
 
+  const label = sourceLabel || file.name;
   const result: RawClientRow[] = [];
   for (let idx = 0; idx < rawRows.length; idx++) {
     const r = rawRows[idx];
@@ -184,8 +180,7 @@ export async function parseClientExcelFile(
     if (!nameVal) continue;
 
     result.push({
-      warehouseId,
-      warehouseName,
+      sourceLabel: label,
       rowNumber: idx + 2,
       name: nameVal,
       solde: soldeKey ? r[soldeKey] : '0',
@@ -223,11 +218,6 @@ export async function executeClientImportCommit(payload: {
     nis?: string;
     numFiscal?: string;
     openingBalance: number;
-    warehouseBalances?: Array<{
-      warehouseId: number;
-      warehouseName: string;
-      balance: number;
-    }>;
   }>;
 }): Promise<{ importedCount: number; totalOpeningDebt: number }> {
   const response = await api.post<ApiResponse<{ importedCount: number; totalOpeningDebt: number }>>('/clients/import/commit', payload);

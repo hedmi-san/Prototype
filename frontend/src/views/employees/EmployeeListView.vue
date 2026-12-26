@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
-import { useAuthStore } from '../../stores/auth.store';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import { employeeService } from '../../services/admin-reports.service';
 import type { Employee, EmployeeStatus } from '../../types';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatDate } from '../../utils/formatters';
 import AppTable from '../../components/common/AppTable.vue';
 import AppButton from '../../components/common/AppButton.vue';
 import AppBadge from '../../components/common/AppBadge.vue';
@@ -13,8 +11,6 @@ import AppModal from '../../components/common/AppModal.vue';
 import AppInput from '../../components/common/AppInput.vue';
 
 const router = useRouter();
-const authStore = useAuthStore();
-const warehouseStore = useWarehouseStore();
 
 const employees = ref<Employee[]>([]);
 const loading = ref(true);
@@ -24,7 +20,6 @@ const statusFilter = ref<string>('ALL');
 const showModal = ref(false);
 const editingEmployee = ref<Employee | null>(null);
 const form = ref({
-  warehouseId: 0,
   fullName: '',
   nationalId: '',
   position: '',
@@ -51,9 +46,7 @@ onMounted(async () => {
 async function fetchEmployees() {
   loading.value = true;
   try {
-    employees.value = await employeeService.getEmployees({
-      warehouseId: authStore.activeWarehouseId || undefined,
-    });
+    employees.value = await employeeService.getEmployees();
   } catch (err) {
     console.error('Failed to load employees', err);
   } finally {
@@ -91,18 +84,16 @@ const filteredEmployees = computed(() => {
     (e) =>
       e.fullName.toLowerCase().includes(q) ||
       e.position.toLowerCase().includes(q) ||
-      (e.nationalId && e.nationalId.toLowerCase().includes(q)) ||
-      e.warehouseName.toLowerCase().includes(q)
+      (e.nationalId && e.nationalId.toLowerCase().includes(q))
   );
 });
 
 function openCreateModal() {
   editingEmployee.value = null;
   form.value = {
-    warehouseId: authStore.activeWarehouseId || warehouseStore.activeWarehouses[0]?.id || 1,
     fullName: '',
     nationalId: '',
-    position: 'Magasinier / Cariste',
+    position: 'Vendeur / Magasinier',
     phone: '',
     hireDate: new Date().toISOString().split('T')[0],
     baseSalary: 55000,
@@ -115,7 +106,6 @@ function openCreateModal() {
 function openEditModal(emp: Employee) {
   editingEmployee.value = emp;
   form.value = {
-    warehouseId: emp.warehouseId,
     fullName: emp.fullName,
     nationalId: emp.nationalId || '',
     position: emp.position,
@@ -180,7 +170,7 @@ function getStatusBadge(status?: EmployeeStatus | string) {
     <div class="page-header">
       <div>
         <h1 class="page-title">Personnel & Employés</h1>
-        <p class="text-muted">Registre RH des entrepôts, gestion des profils, activités et rémunérations de base</p>
+        <p class="text-muted">Registre RH du magasin, gestion des profils, activités et rémunérations de base</p>
       </div>
       <div class="header-actions">
         <AppButton variant="primary" @click="openCreateModal">
@@ -246,7 +236,7 @@ function getStatusBadge(status?: EmployeeStatus | string) {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Rechercher par nom, poste, CNI, entrepôt..."
+          placeholder="Rechercher par nom, poste, CNI..."
           class="search-input"
         />
       </div>
@@ -256,10 +246,9 @@ function getStatusBadge(status?: EmployeeStatus | string) {
     </div>
 
     <!-- Table -->
-    <AppTable :loading="loading" :empty="!filteredEmployees.length" empty-text="Aucun employé trouvé" :columns-count="8">
+    <AppTable :loading="loading" :empty="!filteredEmployees.length" empty-text="Aucun employé trouvé" :columns-count="6">
       <template #header>
         <th>Nom de l'Employé</th>
-        <th>Entrepôt</th>
         <th>Poste</th>
         <th>Statut</th>
         <th>Téléphone</th>
@@ -270,7 +259,6 @@ function getStatusBadge(status?: EmployeeStatus | string) {
         <tr v-for="emp in filteredEmployees" :key="emp.id" class="employee-row" @click="navigateToProfile(emp.id)">
           <td>
             <div class="employee-cell">
-              
               <div>
                 <strong class="emp-name-link">{{ emp.fullName }}</strong>
                 <span v-if="emp.nationalId" class="text-caption text-muted font-mono" style="display: block;">
@@ -278,9 +266,6 @@ function getStatusBadge(status?: EmployeeStatus | string) {
                 </span>
               </div>
             </div>
-          </td>
-          <td>
-            <span class="warehouse-badge">{{ emp.warehouseName }}</span>
           </td>
           <td>
             <AppBadge variant="neutral" size="sm">{{ emp.position }}</AppBadge>
@@ -325,24 +310,13 @@ function getStatusBadge(status?: EmployeeStatus | string) {
       </div>
 
       <form class="modal-form" @submit.prevent="handleSave">
-        <div class="form-row">
-          <div class="app-input-group">
-            <label class="input-label">Entrepôt d'Affectation</label>
-            <select v-model.number="form.warehouseId" class="app-select" required>
-              <option v-for="w in warehouseStore.allWarehousesFormatted" :key="w.id" :value="w.id">
-                {{ w.label }} ({{ w.code }})
-              </option>
-            </select>
-          </div>
-
-          <div class="app-input-group">
-            <label class="input-label">Statut RH</label>
-            <select v-model="form.status" class="app-select" required>
-              <option v-for="st in statusOptions" :key="st.value" :value="st.value">
-                {{ st.label }}
-              </option>
-            </select>
-          </div>
+        <div class="app-input-group">
+          <label class="input-label">Statut RH</label>
+          <select v-model="form.status" class="app-select" required>
+            <option v-for="st in statusOptions" :key="st.value" :value="st.value">
+              {{ st.label }}
+            </option>
+          </select>
         </div>
 
         <div class="form-row">

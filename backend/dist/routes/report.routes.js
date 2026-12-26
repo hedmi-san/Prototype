@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db/database.js';
 import { sendSuccess, sendError } from '../common/response.js';
-import { authenticate, validateWarehouseScope, enforceWarehouseScope } from '../middleware/auth.js';
+import { authenticate } from '../middleware/auth.js';
 const router = Router();
 function formatDateStr(d) {
     const year = d.getFullYear();
@@ -11,15 +11,6 @@ function formatDateStr(d) {
 }
 router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req, res) => {
     try {
-        const warehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
-        if (warehouseId && req.user) {
-            try {
-                validateWarehouseScope(req.user, warehouseId);
-            }
-            catch (err) {
-                return sendError(res, err.message, 403);
-            }
-        }
         const preset = req.query.preset || 'thisMonth';
         const customStart = req.query.startDate;
         const customEnd = req.query.endDate;
@@ -90,7 +81,7 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req, res) 
             priorStartDate = formatDateStr(twoMonthsAgoDate);
             priorEndDate = formatDateStr(twoMonthsAgoEnd);
             periodLabel = 'Mois Précédent';
-            priorPeriodLabel = 'vs mois d\'avant';
+            priorPeriodLabel = "vs mois d'avant";
         }
         else if (preset === 'thisYear') {
             const start = new Date(now.getFullYear(), 0, 1);
@@ -143,50 +134,32 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req, res) 
             priorPeriodLabel = 'vs mois précédent';
         }
         // 1. Stock Valuation
-        let stockQuery = `
+        const stockRes = await query(`
       SELECT SUM(s.physical_quantity * p.purchase_price) as total_valuation,
              SUM(s.physical_quantity) as total_items,
              COUNT(DISTINCT s.product_id) as total_products
       FROM stock s
       JOIN products p ON s.product_id = p.id
-    `;
-        const stockParams = [];
-        if (warehouseId) {
-            stockParams.push(warehouseId);
-            stockQuery += ` WHERE s.warehouse_id = $1`;
-        }
-        const stockRes = await query(stockQuery, stockParams);
+    `);
         const stockStats = stockRes.rows[0];
         const totalStockValuation = Number(stockStats?.total_valuation || 0);
         const totalStockItems = Number(stockStats?.total_items || 0);
         // 2. Active Period Sales Query
-        let periodSalesQuery = `
+        const periodSalesRes = await query(`
       SELECT SUM(total_amount) as total, COUNT(*) as count
       FROM sales
       WHERE status = 'COMPLETED' AND created_at::date >= $1::date AND created_at::date <= $2::date
-    `;
-        const periodSalesParams = [startDate, endDate];
-        if (warehouseId) {
-            periodSalesParams.push(warehouseId);
-            periodSalesQuery += ` AND warehouse_id = $${periodSalesParams.length}`;
-        }
-        const periodSalesRes = await query(periodSalesQuery, periodSalesParams);
+    `, [startDate, endDate]);
         const periodSalesStats = periodSalesRes.rows[0];
         const periodSales = Number(periodSalesStats?.total || 0);
         const periodOrders = Number(periodSalesStats?.count || 0);
         const periodAverageBasket = periodOrders > 0 ? Math.round((periodSales / periodOrders) * 100) / 100 : 0;
         // 3. Prior Period Sales Query
-        let priorSalesQuery = `
+        const priorSalesRes = await query(`
       SELECT SUM(total_amount) as total, COUNT(*) as count
       FROM sales
       WHERE status = 'COMPLETED' AND created_at::date >= $1::date AND created_at::date <= $2::date
-    `;
-        const priorSalesParams = [priorStartDate, priorEndDate];
-        if (warehouseId) {
-            priorSalesParams.push(warehouseId);
-            priorSalesQuery += ` AND warehouse_id = $${priorSalesParams.length}`;
-        }
-        const priorSalesRes = await query(priorSalesQuery, priorSalesParams);
+    `, [priorStartDate, priorEndDate]);
         const priorSalesStats = priorSalesRes.rows[0];
         const priorSales = Number(priorSalesStats?.total || 0);
         const priorOrders = Number(priorSalesStats?.count || 0);
@@ -199,178 +172,67 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req, res) 
         // 4. Sales Today & Sales This Month
         const todayStr = formatDateStr(now);
         const currentMonthStr = now.toISOString().substring(0, 7);
-        let salesTodayQuery = `SELECT SUM(total_amount) as total, COUNT(*) as count FROM sales WHERE status = 'COMPLETED' AND created_at::date = $1::date`;
-        const salesTodayParams = [todayStr];
-        if (warehouseId) {
-            salesTodayParams.push(warehouseId);
-            salesTodayQuery += ` AND warehouse_id = $${salesTodayParams.length}`;
-        }
-        const salesTodayRes = await query(salesTodayQuery, salesTodayParams);
+        const salesTodayRes = await query(`SELECT SUM(total_amount) as total, COUNT(*) as count FROM sales WHERE status = 'COMPLETED' AND created_at::date = $1::date`, [todayStr]);
         const totalSalesToday = Number(salesTodayRes.rows[0]?.total || 0);
         const totalOrdersToday = Number(salesTodayRes.rows[0]?.count || 0);
-        let salesMonthQuery = `SELECT SUM(total_amount) as total, COUNT(*) as count FROM sales WHERE status = 'COMPLETED' AND TO_CHAR(created_at, 'YYYY-MM') = $1`;
-        const salesMonthParams = [currentMonthStr];
-        if (warehouseId) {
-            salesMonthParams.push(warehouseId);
-            salesMonthQuery += ` AND warehouse_id = $${salesMonthParams.length}`;
-        }
-        const salesMonthRes = await query(salesMonthQuery, salesMonthParams);
+        const salesMonthRes = await query(`SELECT SUM(total_amount) as total, COUNT(*) as count FROM sales WHERE status = 'COMPLETED' AND TO_CHAR(created_at, 'YYYY-MM') = $1`, [currentMonthStr]);
         const totalSalesThisMonth = Number(salesMonthRes.rows[0]?.total || 0);
         // 5. Period COGS, Expenses, Salaries & Net Profit
-        let cogsQuery = `
+        const cogsRes = await query(`
       SELECT SUM(si.quantity * p.purchase_price) as cogs
       FROM sale_items si
       JOIN sales s ON si.sale_id = s.id
       JOIN products p ON si.product_id = p.id
       WHERE s.status = 'COMPLETED' AND s.created_at::date >= $1::date AND s.created_at::date <= $2::date
-    `;
-        const cogsParams = [startDate, endDate];
-        if (warehouseId) {
-            cogsParams.push(warehouseId);
-            cogsQuery += ` AND s.warehouse_id = $${cogsParams.length}`;
-        }
-        const cogsRes = await query(cogsQuery, cogsParams);
+    `, [startDate, endDate]);
         const periodCogs = Number(cogsRes.rows[0]?.cogs || 0);
         const periodGrossProfit = periodSales - periodCogs;
-        let expQuery = `SELECT SUM(amount) as total FROM expenses WHERE expense_date::date >= $1::date AND expense_date::date <= $2::date`;
-        const expParams = [startDate, endDate];
-        if (warehouseId) {
-            expParams.push(warehouseId);
-            expQuery += ` AND warehouse_id = $${expParams.length}`;
-        }
-        const expRes = await query(expQuery, expParams);
+        const expRes = await query(`SELECT SUM(amount) as total FROM expenses WHERE expense_date::date >= $1::date AND expense_date::date <= $2::date`, [startDate, endDate]);
         const periodExpenses = Number(expRes.rows[0]?.total || 0);
         const startMonth = startDate.substring(0, 7);
         const endMonth = endDate.substring(0, 7);
-        let salQuery = `SELECT SUM(total_amount) as total FROM salaries WHERE period >= $1 AND period <= $2`;
-        const salParams = [startMonth, endMonth];
-        if (warehouseId) {
-            salParams.push(warehouseId);
-            salQuery += ` AND warehouse_id = $${salParams.length}`;
-        }
-        const salRes = await query(salQuery, salParams);
+        const salRes = await query(`SELECT SUM(total_amount) as total FROM salaries WHERE period >= $1 AND period <= $2`, [startMonth, endMonth]);
         const periodSalaries = Number(salRes.rows[0]?.total || 0);
         const periodNetProfit = periodGrossProfit - periodExpenses - periodSalaries;
         // 6. Time Series Breakdown (salesTrend)
         const isMultiYear = (new Date(endDate).getFullYear() - new Date(startDate).getFullYear()) >= 1;
-        const trendParams = [startDate, endDate];
-        let trendQuery = '';
-        if (isMultiYear || preset === 'lastYear' || preset === 'thisYear') {
-            trendQuery = `
-        SELECT TO_CHAR(created_at, 'YYYY-MM') as period_key,
-               SUM(total_amount) as total_amount,
-               COUNT(*) as orders_count
-        FROM sales
-        WHERE status = 'COMPLETED' AND created_at::date >= $1::date AND created_at::date <= $2::date
-        ${warehouseId ? `AND warehouse_id = ${warehouseId}` : ''}
-        GROUP BY period_key
-        ORDER BY period_key ASC
-      `;
-        }
-        else {
-            trendQuery = `
-        SELECT TO_CHAR(created_at, 'YYYY-MM-DD') as period_key,
-               SUM(total_amount) as total_amount,
-               COUNT(*) as orders_count
-        FROM sales
-        WHERE status = 'COMPLETED' AND created_at::date >= $1::date AND created_at::date <= $2::date
-        ${warehouseId ? `AND warehouse_id = ${warehouseId}` : ''}
-        GROUP BY period_key
-        ORDER BY period_key ASC
-      `;
-        }
-        const trendRes = await query(trendQuery, trendParams);
+        const trendFormat = (isMultiYear || preset === 'lastYear' || preset === 'thisYear') ? 'YYYY-MM' : 'YYYY-MM-DD';
+        const trendRes = await query(`
+      SELECT TO_CHAR(created_at, '${trendFormat}') as period_key,
+             SUM(total_amount) as total_amount,
+             COUNT(*) as orders_count
+      FROM sales
+      WHERE status = 'COMPLETED' AND created_at::date >= $1::date AND created_at::date <= $2::date
+      GROUP BY period_key
+      ORDER BY period_key ASC
+    `, [startDate, endDate]);
         const salesTrend = trendRes.rows.map((r) => ({
             date: r.period_key,
             label: r.period_key,
             totalAmount: Number(r.total_amount || 0),
             ordersCount: Number(r.orders_count || 0),
         }));
-        // 7. Low Stock Alerts & Out of Stock Alerts
-        let outOfStockQuery = `
-      SELECT COUNT(*) as count
-      FROM stock s
-      WHERE (s.physical_quantity - s.reserved_quantity) <= 0
-    `;
-        if (warehouseId)
-            outOfStockQuery += ` AND s.warehouse_id = ${warehouseId}`;
-        const outOfStockRes = await query(outOfStockQuery);
+        // 7. Low Stock & Out of Stock Alerts
+        const outOfStockRes = await query(`SELECT COUNT(*) as count FROM stock s WHERE s.physical_quantity <= 0`);
         const outOfStockCount = Number(outOfStockRes.rows[0]?.count || 0);
-        let lowStockQuery = `
+        const lowStockRes = await query(`
       SELECT COUNT(*) as count
       FROM stock s
       JOIN products p ON s.product_id = p.id
-      WHERE (s.physical_quantity - s.reserved_quantity) > 0 
-        AND (s.physical_quantity - s.reserved_quantity) <= p.min_stock_alert
-    `;
-        if (warehouseId)
-            lowStockQuery += ` AND s.warehouse_id = ${warehouseId}`;
-        const lowStockRes = await query(lowStockQuery);
+      WHERE s.physical_quantity > 0 AND s.physical_quantity <= p.min_stock_alert
+    `);
         const lowStockCount = Number(lowStockRes.rows[0]?.count || 0);
-        let pendingTransfersQuery = `SELECT COUNT(*) as count FROM transfers WHERE status = 'REQUESTED'`;
-        if (warehouseId)
-            pendingTransfersQuery += ` AND (source_warehouse_id = ${warehouseId} OR destination_warehouse_id = ${warehouseId})`;
-        const pendingTransfersRes = await query(pendingTransfersQuery);
-        const pendingTransfersCount = Number(pendingTransfersRes.rows[0]?.count || 0);
-        // 8. Multi-Warehouse Comparison
-        const warehousesRes = await query('SELECT id, name, code FROM warehouses WHERE active = TRUE ORDER BY id ASC');
-        const warehouses = warehousesRes.rows;
-        const warehouseBreakdown = await Promise.all(warehouses.map(async (wh) => {
-            const valRes = await query(`
-        SELECT SUM(s.physical_quantity * p.purchase_price) as val,
-               COUNT(DISTINCT s.product_id) as count
-        FROM stock s JOIN products p ON s.product_id = p.id
-        WHERE s.warehouse_id = $1
-      `, [wh.id]);
-            const stockVal = Number(valRes.rows[0]?.val || 0);
-            const prodCount = Number(valRes.rows[0]?.count || 0);
-            const salesRes = await query(`
-        SELECT SUM(total_amount) as sales
-        FROM sales
-        WHERE warehouse_id = $1 AND status = 'COMPLETED' AND created_at::date >= $2::date AND created_at::date <= $3::date
-      `, [wh.id, startDate, endDate]);
-            const wSales = Number(salesRes.rows[0]?.sales || 0);
-            const expRes = await query(`
-        SELECT SUM(amount) as exp
-        FROM expenses
-        WHERE warehouse_id = $1 AND expense_date::date >= $2::date AND expense_date::date <= $3::date
-      `, [wh.id, startDate, endDate]);
-            const wExpenses = Number(expRes.rows[0]?.exp || 0);
-            const salRes = await query(`
-        SELECT SUM(total_amount) as sal
-        FROM salaries
-        WHERE warehouse_id = $1 AND period >= $2 AND period <= $3
-      `, [wh.id, startMonth, endMonth]);
-            const wSalaries = Number(salRes.rows[0]?.sal || 0);
-            return {
-                warehouseId: wh.id,
-                warehouseName: wh.name,
-                warehouseCode: wh.code,
-                stockValue: stockVal,
-                stockValuation: stockVal,
-                totalProductsCount: prodCount,
-                monthlySales: wSales,
-                periodSales: wSales,
-                monthlyExpenses: wExpenses,
-                monthlySalaries: wSalaries,
-                estimatedProfit: wSales * 0.25 - wExpenses - wSalaries,
-            };
-        }));
-        // Recent Movements & Sales
+        // 8. Recent Movements & Sales
         const recentMovementsRes = await query(`
-      SELECT m.id, m.warehouse_id, w.name as warehouse_name,
+      SELECT m.id,
              m.product_id, p.name as product_name, p.reference as product_reference,
              m.movement_type, m.quantity_change, m.reference, m.created_at
       FROM stock_movements m
-      JOIN warehouses w ON m.warehouse_id = w.id
       JOIN products p ON m.product_id = p.id
-      ${warehouseId ? `WHERE m.warehouse_id = ${warehouseId}` : ''}
       ORDER BY m.created_at DESC, m.id DESC LIMIT 6
     `);
         const recentMovements = recentMovementsRes.rows.map((m) => ({
             id: m.id,
-            warehouseId: m.warehouse_id,
-            warehouseName: m.warehouse_name,
             productId: m.product_id,
             productName: m.product_name,
             productReference: m.product_reference,
@@ -382,18 +244,14 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req, res) 
             createdAt: m.created_at,
         }));
         const recentSalesRes = await query(`
-      SELECT s.id, s.invoice_number, s.warehouse_id, w.name as warehouse_name,
+      SELECT s.id, s.invoice_number,
              s.customer_name, s.total_amount, s.status, COALESCE(s.sale_date, s.created_at) as sale_date, s.created_at
       FROM sales s
-      JOIN warehouses w ON s.warehouse_id = w.id
-      ${warehouseId ? `WHERE s.warehouse_id = ${warehouseId}` : ''}
       ORDER BY s.created_at DESC, s.id DESC LIMIT 6
     `);
         const recentSales = recentSalesRes.rows.map((s) => ({
             id: s.id,
             invoiceNumber: s.invoice_number,
-            warehouseId: s.warehouse_id,
-            warehouseName: s.warehouse_name,
             customerName: s.customer_name,
             totalAmount: Number(s.total_amount),
             status: s.status,
@@ -433,9 +291,6 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req, res) 
             netProfitThisMonth: periodNetProfit,
             outOfStockCount,
             lowStockCount,
-            pendingTransfersCount,
-            warehouseComparisons: warehouseBreakdown,
-            warehouseBreakdown,
             recentMovements,
             recentSales,
         });
@@ -447,44 +302,29 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req, res) 
 // Stock Valuation Report
 router.get('/stock-valuation', authenticate, async (req, res) => {
     try {
-        const warehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
-        let currentWarehouse = null;
-        if (warehouseId) {
-            const whRes = await query('SELECT name FROM warehouses WHERE id = $1', [warehouseId]);
-            currentWarehouse = whRes.rows[0];
-        }
-        let sql = `
-      SELECT s.id, s.warehouse_id, w.name as warehouse_name,
+        const sql = `
+      SELECT s.id,
              s.product_id, p.reference as product_reference, p.name as product_name, p.brand,
-             s.physical_quantity, s.reserved_quantity,
-             (s.physical_quantity - s.reserved_quantity) as available_quantity,
+             s.physical_quantity,
+             s.physical_quantity as available_quantity,
              p.purchase_price as current_purchase_price,
              p.sale_price as current_sale_price,
              (s.physical_quantity * p.purchase_price) as valuation_purchase,
              (s.physical_quantity * p.sale_price) as valuation_sale,
              ((s.physical_quantity * p.sale_price) - (s.physical_quantity * p.purchase_price)) as potential_margin
       FROM stock s
-      JOIN warehouses w ON s.warehouse_id = w.id
       JOIN products p ON s.product_id = p.id
+      ORDER BY p.name ASC
     `;
-        const params = [];
-        if (warehouseId) {
-            params.push(warehouseId);
-            sql += ' WHERE s.warehouse_id = $1';
-        }
-        sql += ' ORDER BY w.name ASC, p.name ASC';
-        const result = await query(sql, params);
+        const result = await query(sql);
         const rows = result.rows.map((r) => ({
             id: r.id,
-            warehouseId: r.warehouse_id,
-            warehouseName: r.warehouse_name,
             productId: r.product_id,
             productReference: r.product_reference,
             productName: r.product_name,
             productBrand: r.brand,
             brand: r.brand,
             physicalQuantity: Number(r.physical_quantity),
-            reservedQuantity: Number(r.reserved_quantity),
             availableQuantity: Number(r.available_quantity),
             purchasePrice: Number(r.current_purchase_price),
             productPurchasePrice: Number(r.current_purchase_price),
@@ -496,15 +336,11 @@ router.get('/stock-valuation', authenticate, async (req, res) => {
         }));
         const totalValuation = rows.reduce((acc, r) => acc + r.totalValuation, 0);
         const totalPhysicalUnits = rows.reduce((acc, r) => acc + r.physicalQuantity, 0);
-        const totalReservedUnits = rows.reduce((acc, r) => acc + r.reservedQuantity, 0);
         const totalAvailableUnits = rows.reduce((acc, r) => acc + r.availableQuantity, 0);
         const totalPotentialRevenue = rows.reduce((acc, r) => acc + r.potentialRevenue, 0);
         return sendSuccess(res, {
-            warehouseId: warehouseId || null,
-            warehouseName: currentWarehouse ? currentWarehouse.name : 'Tous les entrepôts (Global)',
             totalValuation,
             totalPhysicalUnits,
-            totalReservedUnits,
             totalAvailableUnits,
             items: rows,
             summary: {
@@ -522,23 +358,17 @@ router.get('/stock-valuation', authenticate, async (req, res) => {
 // Sales Report
 router.get('/sales', authenticate, async (req, res) => {
     try {
-        const warehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
         const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
         const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
         let sql = `
-      SELECT s.id, s.invoice_number, s.warehouse_id, w.name as warehouse_name,
+      SELECT s.id, s.invoice_number,
              s.user_id, u.full_name as user_name, s.customer_name, s.customer_phone,
              s.total_amount, s.status, COALESCE(s.sale_date, s.created_at) as sale_date, s.created_at
       FROM sales s
-      JOIN warehouses w ON s.warehouse_id = w.id
       JOIN users u ON s.user_id = u.id
       WHERE s.status = 'COMPLETED'
     `;
         const params = [];
-        if (warehouseId) {
-            params.push(warehouseId);
-            sql += ` AND s.warehouse_id = $${params.length}`;
-        }
         if (startDate) {
             params.push(startDate);
             sql += ` AND (COALESCE(s.sale_date, s.created_at))::date >= $${params.length}::date`;
@@ -552,8 +382,6 @@ router.get('/sales', authenticate, async (req, res) => {
         const sales = result.rows.map((s) => ({
             id: s.id,
             invoiceNumber: s.invoice_number,
-            warehouseId: s.warehouse_id,
-            warehouseName: s.warehouse_name,
             userId: s.user_id,
             userName: s.user_name,
             customerName: s.customer_name,
@@ -572,14 +400,6 @@ router.get('/sales', authenticate, async (req, res) => {
 // Consolidated Financial Report
 router.get('/financial', authenticate, async (req, res) => {
     try {
-        const requestedWarehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
-        let warehouseId;
-        try {
-            warehouseId = enforceWarehouseScope(req.user, requestedWarehouseId);
-        }
-        catch (err) {
-            return sendError(res, err.message, 403);
-        }
         const rawStartDate = req.query.startDate ? String(req.query.startDate).trim() : undefined;
         const rawEndDate = req.query.endDate ? String(req.query.endDate).trim() : undefined;
         const rawPeriod = req.query.period ? String(req.query.period).trim() : undefined;
@@ -609,53 +429,30 @@ router.get('/financial', authenticate, async (req, res) => {
         const startMonth = startDate.substring(0, 7);
         const endMonth = endDate.substring(0, 7);
         const round2 = (n) => Math.round(n * 100) / 100;
-        let currentWarehouse = null;
-        if (warehouseId) {
-            const whRes = await query('SELECT name FROM warehouses WHERE id = $1', [warehouseId]);
-            currentWarehouse = whRes.rows[0];
-        }
         // 1. Revenue
-        let revQuery = `
+        const revRes = await query(`
       SELECT SUM(total_amount) as revenue
       FROM sales
       WHERE status = 'COMPLETED' AND created_at::date >= $1::date AND created_at::date <= $2::date
-    `;
-        const revParams = [startDate, endDate];
-        if (warehouseId) {
-            revParams.push(warehouseId);
-            revQuery += ` AND warehouse_id = $${revParams.length}`;
-        }
-        const revRes = await query(revQuery, revParams);
+    `, [startDate, endDate]);
         const totalRevenue = round2(Number(revRes.rows[0]?.revenue || 0));
         // 2. Cost of Goods Sold (COGS)
-        let cogsQuery = `
+        const cogsRes = await query(`
       SELECT SUM(si.quantity * p.purchase_price) as cogs
       FROM sale_items si
       JOIN sales s ON si.sale_id = s.id
       JOIN products p ON si.product_id = p.id
       WHERE s.status = 'COMPLETED' AND s.created_at::date >= $1::date AND s.created_at::date <= $2::date
-    `;
-        const cogsParams = [startDate, endDate];
-        if (warehouseId) {
-            cogsParams.push(warehouseId);
-            cogsQuery += ` AND s.warehouse_id = $${cogsParams.length}`;
-        }
-        const cogsRes = await query(cogsQuery, cogsParams);
+    `, [startDate, endDate]);
         const totalCogs = round2(Number(cogsRes.rows[0]?.cogs || 0));
         const grossProfit = round2(totalRevenue - totalCogs);
         // 3. Categorized Expenses
-        let expQuery = `
+        const expRes = await query(`
       SELECT category, SUM(amount) as total
       FROM expenses
       WHERE expense_date::date >= $1::date AND expense_date::date <= $2::date
-    `;
-        const expParams = [startDate, endDate];
-        if (warehouseId) {
-            expParams.push(warehouseId);
-            expQuery += ` AND warehouse_id = $${expParams.length}`;
-        }
-        expQuery += ' GROUP BY category ORDER BY total DESC';
-        const expRes = await query(expQuery, expParams);
+      GROUP BY category ORDER BY total DESC
+    `, [startDate, endDate]);
         const expenseCategories = expRes.rows.map((e) => ({
             category: e.category,
             total: round2(Number(e.total)),
@@ -666,13 +463,7 @@ router.get('/financial', authenticate, async (req, res) => {
             expensesByCategory[exp.category] = exp.total;
         }
         // 4. Salaries
-        let salQuery = `SELECT SUM(total_amount) as total FROM salaries WHERE period >= $1 AND period <= $2`;
-        const salParams = [startMonth, endMonth];
-        if (warehouseId) {
-            salParams.push(warehouseId);
-            salQuery += ` AND warehouse_id = $${salParams.length}`;
-        }
-        const salRes = await query(salQuery, salParams);
+        const salRes = await query(`SELECT SUM(total_amount) as total FROM salaries WHERE period >= $1 AND period <= $2`, [startMonth, endMonth]);
         const totalSalaries = round2(Number(salRes.rows[0]?.total || 0));
         const netProfit = round2(grossProfit - totalExpenses - totalSalaries);
         const marginPercentage = totalRevenue > 0 ? (netProfit / totalRevenue) * 100 : 0;
@@ -680,8 +471,6 @@ router.get('/financial', authenticate, async (req, res) => {
             period,
             startDate,
             endDate,
-            warehouseId: warehouseId || null,
-            warehouseName: currentWarehouse ? currentWarehouse.name : 'Tous les entrepôts (Global)',
             totalRevenue,
             costOfGoodsSold: totalCogs,
             totalCostOfGoodsSold: totalCogs,

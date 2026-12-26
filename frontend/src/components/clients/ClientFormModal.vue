@@ -2,7 +2,6 @@
 import { ref, watch } from 'vue';
 import type { Client } from '../../types';
 import { clientService, type CreateClientDto, type UpdateClientDto } from '../../services/client.service';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import AppModal from '../common/AppModal.vue';
 import AppButton from '../common/AppButton.vue';
 
@@ -17,8 +16,6 @@ const emit = defineEmits<{
   (e: 'saved', client: Client): void;
 }>();
 
-const warehouseStore = useWarehouseStore();
-
 const code = ref('');
 const name = ref('');
 const phone = ref('');
@@ -30,7 +27,6 @@ const art = ref('');
 const activite = ref('');
 const nis = ref('');
 const openingBalance = ref<number>(0);
-const selectedWarehouseId = ref<number>(warehouseStore.warehouses[0]?.id || 1);
 const active = ref(true);
 
 const submitting = ref(false);
@@ -118,7 +114,6 @@ async function submitForm() {
         activite: activite.value.trim() || undefined,
         nis: nis.value.trim() || undefined,
         openingBalance: Number(openingBalance.value) || 0,
-        warehouseId: selectedWarehouseId.value,
       };
       const created = await clientService.createClient(createData);
       emit('saved', created);
@@ -271,7 +266,7 @@ async function submitForm() {
       </div>
 
       <!-- Opening balance (only on create) -->
-      <div v-if="!props.client" class="form-grid-2 opening-section">
+      <div v-if="!props.client" class="opening-section">
         <div class="form-group">
           <label class="form-label">Solde Initial Antérieur (DZD)</label>
           <input
@@ -282,15 +277,6 @@ async function submitForm() {
             class="form-input"
           />
           <span class="help-text">Dette existante avant l'utilisation du système</span>
-        </div>
-
-        <div v-if="openingBalance !== 0" class="form-group">
-          <label class="form-label">Dépôt d'affectation initial</label>
-          <select v-model="selectedWarehouseId" class="form-select">
-            <option v-for="w in warehouseStore.warehouses" :key="w.id" :value="w.id">
-              {{ w.name }}
-            </option>
-          </select>
         </div>
       </div>
 

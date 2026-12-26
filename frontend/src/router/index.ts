@@ -1,7 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import AuthLayout from '../layouts/AuthLayout.vue';
 import DashboardLayout from '../layouts/DashboardLayout.vue';
-import { useAuthStore } from '../stores/auth.store';
 import { useCompanyStore } from '../stores/company.store';
 
 const router = createRouter({
@@ -77,12 +76,6 @@ const router = createRouter({
           meta: { title: 'Fiche Client & Grand Livre' },
         },
         {
-          path: 'transfers',
-          name: 'transfers',
-          component: () => import('../views/transfers/TransferListView.vue'),
-          meta: { title: 'Transferts Inter-Entrepôts' },
-        },
-        {
           path: 'expenses',
           name: 'expenses',
           component: () => import('../views/expenses/ExpenseListView.vue'),
@@ -122,19 +115,13 @@ const router = createRouter({
           path: 'admin/audit-logs',
           name: 'audit-logs',
           component: () => import('../views/admin/AuditLogsView.vue'),
-          meta: { requiresAdmin: true, title: 'Journaux d\'Audit' },
+          meta: { requiresAdmin: true, title: "Journaux d'Audit" },
         },
         {
           path: 'admin/users',
           name: 'admin-users',
           component: () => import('../views/admin/UsersView.vue'),
           meta: { requiresAdmin: true, title: 'Gestion des Utilisateurs' },
-        },
-        {
-          path: 'admin/warehouses',
-          name: 'admin-warehouses',
-          component: () => import('../views/admin/WarehousesView.vue'),
-          meta: { requiresAdmin: true, title: 'Gestion des Entrepôts' },
         },
         {
           path: 'admin/company',

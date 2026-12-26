@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, onMounted, watch } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import { expenseService } from '../../services/admin-reports.service';
 import type { Expense, ExpenseCategory } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
@@ -15,7 +14,6 @@ import AppPeriodNavigator from '../../components/common/AppPeriodNavigator.vue';
 import AppPagination from '../../components/common/AppPagination.vue';
 
 const authStore = useAuthStore();
-const warehouseStore = useWarehouseStore();
 
 const expenses = ref<Expense[]>([]);
 const loading = ref(true);
@@ -45,7 +43,6 @@ function showSuccess(msg: string) {
 const showModal = ref(false);
 const editingExpense = ref<Expense | null>(null);
 const form = ref({
-  warehouseId: 0,
   category: 'ELECTRICITY' as ExpenseCategory,
   amount: 0,
   description: '',
@@ -65,14 +62,6 @@ onMounted(async () => {
     await fetchExpenses();
   }
 });
-
-watch(
-  () => authStore.activeWarehouseId,
-  async () => {
-    page.value = 1;
-    await fetchExpenses();
-  }
-);
 
 watch(categoryFilter, async () => {
   page.value = 1;
@@ -104,7 +93,6 @@ async function fetchExpenses() {
   loading.value = true;
   try {
     const res = await expenseService.getExpenses({
-      warehouseId: authStore.activeWarehouseId || undefined,
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
       category: categoryFilter.value || undefined,
@@ -125,18 +113,13 @@ async function fetchExpenses() {
   }
 }
 
-function canModifyExpense(e: Expense): boolean {
-  if (authStore.isAdmin || authStore.isSuperManager) return true;
-  if (authStore.isManager || authStore.isAccountant) {
-    return e.warehouseId === authStore.user?.warehouseId;
-  }
-  return false;
+function canModifyExpense(): boolean {
+  return authStore.isAdmin || authStore.isManager || authStore.isAccountant;
 }
 
 function openCreateModal() {
   editingExpense.value = null;
   form.value = {
-    warehouseId: authStore.activeWarehouseId || warehouseStore.warehouses[0]?.id || 1,
     category: 'ELECTRICITY',
     amount: 0,
     description: '',
@@ -149,7 +132,6 @@ function openCreateModal() {
 function openEditModal(e: Expense) {
   editingExpense.value = e;
   form.value = {
-    warehouseId: e.warehouseId,
     category: e.category as ExpenseCategory,
     amount: e.amount,
     description: e.description,
@@ -227,7 +209,7 @@ async function handleDeleteConfirm() {
     <div class="page-header">
       <div>
         <h1 class="page-title">Dépenses d'Exploitation</h1>
-        <p class="text-muted">Factures de services, carburant, loyers et charges de maintenance des entrepôts</p>
+        <p class="text-muted">Factures de services, carburant, loyers et charges de maintenance du magasin</p>
       </div>
       <div class="header-actions">
         <AppButton variant="primary" @click="openCreateModal">
@@ -256,7 +238,7 @@ async function handleDeleteConfirm() {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Rechercher par description, entrepôt..."
+          placeholder="Rechercher par description, catégorie..."
           class="search-input"
           @input="onSearchInput"
         />
@@ -280,10 +262,9 @@ async function handleDeleteConfirm() {
     </div>
 
     <!-- Expenses Table -->
-    <AppTable :loading="loading" :empty="!expenses.length" empty-text="Aucune dépense enregistrée pour cette période" :columns-count="7">
+    <AppTable :loading="loading" :empty="!expenses.length" empty-text="Aucune dépense enregistrée pour cette période" :columns-count="6">
       <template #header>
         <th>Date</th>
-        <th>Entrepôt</th>
         <th>Catégorie</th>
         <th>Description</th>
         <th>Montant</th>
@@ -293,7 +274,6 @@ async function handleDeleteConfirm() {
       <template #body>
         <tr v-for="e in expenses" :key="e.id">
           <td class="font-mono text-caption">{{ formatDate(e.expenseDate) }}</td>
-          <td><strong>{{ e.warehouseName }}</strong></td>
           <td>
             <AppBadge variant="neutral" size="sm">{{ formatExpenseCategory(e.category) }}</AppBadge>
           </td>
@@ -301,7 +281,7 @@ async function handleDeleteConfirm() {
           <td class="font-mono font-bold">{{ formatCurrency(e.amount) }}</td>
           <td class="text-caption">{{ e.createdByName || 'Système' }}</td>
           <td>
-            <div v-if="canModifyExpense(e)" class="row-actions">
+            <div v-if="canModifyExpense()" class="row-actions">
               <button class="icon-action-btn" title="Modifier cette dépense" @click="openEditModal(e)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
@@ -346,20 +326,6 @@ async function handleDeleteConfirm() {
       </div>
 
       <form class="modal-form" @submit.prevent="handleSave">
-        <div class="app-input-group">
-          <label class="input-label">Entrepôt</label>
-          <select
-            v-model.number="form.warehouseId"
-            class="app-select"
-            :disabled="!authStore.isAdmin && !authStore.isSuperManager"
-            required
-          >
-            <option v-for="w in warehouseStore.warehouses" :key="w.id" :value="w.id">
-              {{ w.name }} ({{ w.code }})
-            </option>
-          </select>
-        </div>
-
         <div class="app-input-group">
           <label class="input-label">Catégorie</label>
           <select v-model="form.category" class="app-select" required>
@@ -427,7 +393,6 @@ async function handleDeleteConfirm() {
           </svg>
           <div>
             <div><strong>Catégorie :</strong> {{ formatExpenseCategory(expenseToDelete.category) }}</div>
-            <div><strong>Entrepôt :</strong> {{ expenseToDelete.warehouseName }}</div>
             <div><strong>Date :</strong> {{ formatDate(expenseToDelete.expenseDate) }}</div>
             <div v-if="expenseToDelete.description"><strong>Description :</strong> {{ expenseToDelete.description }}</div>
             <div class="text-danger mt-1">Cette opération mettra à jour les rapports financiers et sera consignée dans le journal d'audit.</div>

@@ -1,8 +1,7 @@
 import api from './api';
-import type { ApiResponse, Expense, Employee, EmployeeStatus, EmployeePerformanceMetrics, SalaryRecord, DashboardMetrics, PeriodPreset, StockValuationReport, FinancialReport, AuditLog, User, Sale, RoleType, PaginationParams, PaginatedData } from '../types';
+import type { ApiResponse, Expense, Employee, EmployeePerformanceMetrics, SalaryRecord, DashboardMetrics, PeriodPreset, StockValuationReport, FinancialReport, AuditLog, User, Sale, RoleType, PaginationParams, PaginatedData } from '../types';
 
 export interface ExpenseQueryParams {
-  warehouseId?: number;
   startDate?: string;
   endDate?: string;
   category?: string;
@@ -18,9 +17,8 @@ export interface PaginatedExpenses extends PaginatedData<Expense> {
 }
 
 export const expenseService = {
-  async getExpenses(params?: ExpenseQueryParams | number): Promise<PaginatedExpenses> {
-    const queryParams = typeof params === 'number' ? { warehouseId: params } : (params || {});
-    const response = await api.get<ApiResponse<any>>('/expenses', { params: queryParams });
+  async getExpenses(params?: ExpenseQueryParams): Promise<PaginatedExpenses> {
+    const response = await api.get<ApiResponse<any>>('/expenses', { params: params || {} });
     const data = response.data.data;
     if (data && typeof data === 'object' && Array.isArray(data.items) && data.pagination) {
       return data as PaginatedExpenses;
@@ -51,13 +49,12 @@ export const expenseService = {
   async deleteExpense(id: number): Promise<{ id: number }> {
     const response = await api.delete<ApiResponse<{ id: number }>>(`/expenses/${id}`);
     return response.data.data;
-  }
+  },
 };
 
 export const employeeService = {
-  async getEmployees(params?: { warehouseId?: number; status?: string } | number): Promise<Employee[]> {
-    const queryParams = typeof params === 'number' ? { warehouseId: params } : (params || {});
-    const response = await api.get<ApiResponse<Employee[]>>('/employees', { params: queryParams });
+  async getEmployees(params?: { status?: string }): Promise<Employee[]> {
+    const response = await api.get<ApiResponse<Employee[]>>('/employees', { params: params || {} });
     return response.data.data;
   },
   async getEmployee(id: number): Promise<Employee> {
@@ -83,11 +80,10 @@ export const employeeService = {
   async getEmployeeSalaries(id: number): Promise<SalaryRecord[]> {
     const response = await api.get<ApiResponse<SalaryRecord[]>>(`/employees/${id}/salaries`);
     return response.data.data;
-  }
+  },
 };
 
 export interface SalaryQueryParams {
-  warehouseId?: number;
   period?: string;
   startDate?: string;
   endDate?: string;
@@ -103,9 +99,8 @@ export interface PaginatedSalaries extends PaginatedData<SalaryRecord> {
 }
 
 export const salaryService = {
-  async getSalaries(params?: SalaryQueryParams | number): Promise<PaginatedSalaries> {
-    const queryParams = typeof params === 'number' ? { warehouseId: params } : (params || {});
-    const response = await api.get<ApiResponse<any>>('/salaries', { params: queryParams });
+  async getSalaries(params?: SalaryQueryParams): Promise<PaginatedSalaries> {
+    const response = await api.get<ApiResponse<any>>('/salaries', { params: params || {} });
     const data = response.data.data;
     if (data && typeof data === 'object' && Array.isArray(data.items) && data.pagination) {
       return data as PaginatedSalaries;
@@ -136,43 +131,37 @@ export const salaryService = {
   async deleteSalary(id: number): Promise<{ id: number }> {
     const response = await api.delete<ApiResponse<{ id: number }>>(`/salaries/${id}`);
     return response.data.data;
-  }
+  },
 };
 
 export const reportService = {
   async getDashboardMetrics(
-    warehouseId?: number,
     preset?: PeriodPreset,
     startDate?: string,
     endDate?: string
   ): Promise<DashboardMetrics> {
     const params: Record<string, string | number> = {};
-    if (warehouseId) params.warehouseId = warehouseId;
     if (preset) params.preset = preset;
     if (startDate) params.startDate = startDate;
     if (endDate) params.endDate = endDate;
     const response = await api.get<ApiResponse<DashboardMetrics>>('/reports/dashboard', { params });
     return response.data.data;
   },
-  async getStockValuation(warehouseId?: number): Promise<StockValuationReport> {
-    const params = warehouseId ? { warehouseId } : {};
-    const response = await api.get<ApiResponse<StockValuationReport>>('/reports/stock-valuation', { params });
+  async getStockValuation(): Promise<StockValuationReport> {
+    const response = await api.get<ApiResponse<StockValuationReport>>('/reports/stock-valuation');
     return response.data.data;
   },
-  async getSalesReport(warehouseId?: number, startDate?: string, endDate?: string): Promise<Sale[]> {
+  async getSalesReport(startDate?: string, endDate?: string): Promise<Sale[]> {
     const params: Record<string, string | number> = {};
-    if (warehouseId) params.warehouseId = warehouseId;
     if (startDate) params.startDate = startDate;
     if (endDate) params.endDate = endDate;
     const response = await api.get<ApiResponse<Sale[]>>('/reports/sales', { params });
     return response.data.data;
   },
   async getFinancialReport(
-    warehouseId?: number,
     periodOrRange?: string | { period?: string; startDate?: string; endDate?: string }
   ): Promise<FinancialReport> {
     const params: Record<string, string | number> = {};
-    if (warehouseId) params.warehouseId = warehouseId;
     if (typeof periodOrRange === 'string') {
       if (periodOrRange) params.period = periodOrRange;
     } else if (periodOrRange) {
@@ -182,13 +171,12 @@ export const reportService = {
     }
     const response = await api.get<ApiResponse<FinancialReport>>('/reports/financial', { params });
     return response.data.data;
-  }
+  },
 };
 
 export const auditService = {
-  async getAuditLogs(params?: PaginationParams | number): Promise<PaginatedData<AuditLog>> {
-    const queryParams = typeof params === 'number' ? { warehouseId: params } : (params || {});
-    const response = await api.get<ApiResponse<any>>('/admin/audit-logs', { params: queryParams });
+  async getAuditLogs(params?: PaginationParams): Promise<PaginatedData<AuditLog>> {
+    const response = await api.get<ApiResponse<any>>('/admin/audit-logs', { params: params || {} });
     const data = response.data.data;
     if (data && typeof data === 'object' && Array.isArray(data.items) && data.pagination) {
       return data as PaginatedData<AuditLog>;
@@ -203,7 +191,7 @@ export const auditService = {
         totalPages: 1,
       },
     };
-  }
+  },
 };
 
 export const adminService = {
@@ -211,16 +199,16 @@ export const adminService = {
     const response = await api.get<ApiResponse<User[]>>('/admin/users');
     return response.data.data;
   },
-  async createUser(data: { username: string; password: string; fullName: string; roleName: string; warehouseId?: number | null }): Promise<User> {
+  async createUser(data: { username: string; password: string; fullName: string; roleName: string }): Promise<User> {
     const response = await api.post<ApiResponse<User>>('/admin/users', data);
     return response.data.data;
   },
-  async updateUser(id: number, data: { fullName?: string; roleName?: RoleType; warehouseId?: number | null; active?: boolean; password?: string }): Promise<User> {
+  async updateUser(id: number, data: { fullName?: string; roleName?: RoleType; active?: boolean; password?: string }): Promise<User> {
     const response = await api.put<ApiResponse<User>>(`/admin/users/${id}`, data);
     return response.data.data;
   },
   async deleteUser(id: number): Promise<{ id: number }> {
     const response = await api.delete<ApiResponse<{ id: number }>>(`/admin/users/${id}`);
     return response.data.data;
-  }
+  },
 };

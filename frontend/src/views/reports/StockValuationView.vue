@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { useAuthStore } from '../../stores/auth.store';
 import { useCompanyStore } from '../../stores/company.store';
 import { reportService } from '../../services/admin-reports.service';
 import { inventoryService } from '../../services/operations.service';
@@ -9,7 +8,6 @@ import { formatCurrency, formatNumber, formatDateTime } from '../../utils/format
 import AppTable from '../../components/common/AppTable.vue';
 import AppButton from '../../components/common/AppButton.vue';
 
-const authStore = useAuthStore();
 const companyStore = useCompanyStore();
 const report = ref<StockValuationReport | null>(null);
 const loading = ref(true);
@@ -45,7 +43,7 @@ onUnmounted(() => {
 async function fetchReport() {
   loading.value = true;
   try {
-    report.value = await reportService.getStockValuation(authStore.activeWarehouseId || undefined);
+    report.value = await reportService.getStockValuation();
   } catch (err) {
     console.error('Failed to load valuation report', err);
   } finally {
@@ -56,7 +54,7 @@ async function fetchReport() {
 async function handleExportCsv() {
   exporting.value = true;
   try {
-    await inventoryService.exportStockCsv({ warehouseId: authStore.activeWarehouseId || undefined });
+    await inventoryService.exportStockCsv();
   } catch (err) {
     console.error('Failed to export stock valuation CSV', err);
   } finally {
@@ -77,16 +75,14 @@ function handlePrint() {
 
 <template>
   <div class="valuation-view">
-    <!-- Printable Document Header (visible exclusively in print) -->
     <header class="print-header">
       <div class="print-header-top">
         <div>
           <div class="print-company-name">{{ companyStore.legalName }}</div>
-          <h1 class="print-doc-title">État de Valorisation des Stocks </h1>
-          <p class="print-doc-subtitle">Valorisation des actifs basée sur les prix d'achat actuels : &sum;(Unités Physiques &times; Prix d'Achat)</p>
+          <h1 class="print-doc-title">État de Valorisation des Stocks</h1>
+          <p class="print-doc-subtitle">Valorisation des actifs basée sur les prix d'achat actuels : &sum;(Unités en Stock &times; Prix d'Achat)</p>
         </div>
         <div class="print-meta-box">
-          <div><span class="meta-label">Périmètre Entrepôt :</span> <strong>{{ report?.warehouseName || 'Tous les entrepôts' }}</strong></div>
           <div><span class="meta-label">Date d'édition :</span> <strong>{{ printTimestamp }}</strong></div>
         </div>
       </div>
@@ -97,7 +93,7 @@ function handlePrint() {
       <div>
         <h1 class="page-title">État de Valorisation des Stocks</h1>
         <p class="text-muted">
-          Valorisation des actifs basée sur les prix d'achat actuels : &sum;(Unités Physiques &times; Prix d'Achat)
+          Valorisation des actifs basée sur les prix d'achat actuels : &sum;(Unités en Stock &times; Prix d'Achat)
         </p>
       </div>
       <div class="header-actions">
@@ -120,47 +116,36 @@ function handlePrint() {
       </div>
     </div>
 
-    <!-- Summary Metrics Header -->
     <div class="valuation-cards">
       <div class="val-card highlight-card">
-        <span class="val-label">VALORISATION TOTALE DU PORTEFEUILLE</span>
+        <span class="val-label">VALORISATION TOTALE DU STOCK</span>
         <strong class="font-mono text-h1 font-bold">{{ formatCurrency(report?.totalValuation) }}</strong>
-        <span class="text-caption text-muted">Périmètre : {{ report?.warehouseName }}</span>
+        <span class="text-caption text-muted">Valorisation globale du magasin</span>
       </div>
 
       <div class="val-card">
-        <span class="val-label">UNITÉS PHYSIQUES TOTALES</span>
+        <span class="val-label">UNITÉS EN STOCK</span>
         <strong class="font-mono text-h2">{{ formatNumber(report?.totalPhysicalUnits) }}</strong>
-        <span class="text-caption text-muted">Unités physiquement en rayon</span>
+        <span class="text-caption text-muted">Unités physiquement disponibles</span>
       </div>
 
       <div class="val-card">
-        <span class="val-label">RÉSERVÉ EN TRANSIT</span>
-        <strong class="font-mono text-h2 text-warning">{{ formatNumber(report?.totalReservedUnits) }}</strong>
-        <span class="text-caption text-muted">Unités verrouillées pour transferts</span>
-      </div>
-
-      <div class="val-card">
-        <span class="val-label">DISPONIBLE À LA VENTE</span>
-        <strong class="font-mono text-h2 text-success">{{ formatNumber(report?.totalAvailableUnits) }}</strong>
-        <span class="text-caption text-muted">Stock net librement vendable</span>
+        <span class="val-label">RÉFÉRENCES EN STOCK</span>
+        <strong class="font-mono text-h2 text-success">{{ formatNumber(report?.items?.length || 0) }}</strong>
+        <span class="text-caption text-muted">Produits suivis en inventaire</span>
       </div>
     </div>
 
-    <!-- Valuation Breakdown Table -->
-    <AppTable :loading="loading" :empty="!report?.items?.length" empty-text="Aucun article en stock trouvé" :columns-count="7">
+    <AppTable :loading="loading" :empty="!report?.items?.length" empty-text="Aucun article en stock trouvé" :columns-count="5">
       <template #header>
-        <th>Entrepôt</th>
         <th>Réf Produit</th>
         <th>Nom du Produit</th>
         <th>Prix d'Achat</th>
-        <th>Unités Physiques</th>
-        <th>Unités Disponibles</th>
+        <th>Quantité en Stock</th>
         <th>Sous-total Valorisation</th>
       </template>
       <template #body>
         <tr v-for="item in report?.items" :key="item.id">
-          <td>{{ item.warehouseName }}</td>
           <td class="font-mono font-bold">{{ item.productReference }}</td>
           <td>
             <strong>{{ item.productName }}</strong>
@@ -168,7 +153,6 @@ function handlePrint() {
           </td>
           <td class="font-mono">{{ formatCurrency(item.productPurchasePrice) }}</td>
           <td class="font-mono font-bold">{{ formatNumber(item.physicalQuantity) }}</td>
-          <td class="font-mono text-success">{{ formatNumber(item.availableQuantity) }}</td>
           <td class="font-mono font-bold">{{ formatCurrency(item.totalValuation) }}</td>
         </tr>
       </template>
@@ -183,7 +167,6 @@ function handlePrint() {
   gap: 20px;
 }
 
-/* Print header hidden in standard screen view */
 .print-header {
   display: none;
 }
@@ -203,7 +186,7 @@ function handlePrint() {
 
 .valuation-cards {
   display: grid;
-  grid-template-columns: 1.5fr 1fr 1fr 1fr;
+  grid-template-columns: 1.5fr 1fr 1fr;
   gap: 16px;
 }
 
@@ -238,19 +221,12 @@ function handlePrint() {
   color: var(--color-success);
 }
 
-.text-warning {
-  color: var(--color-warning);
-}
-
 @media (max-width: 900px) {
   .valuation-cards {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr;
   }
 }
 
-/* ==========================================================
-   PRINT MEDIA STYLES - A4 LANDSCAPE VALUATION STATEMENT
-   ========================================================== */
 @media print {
   .valuation-view {
     display: block !important;
@@ -315,7 +291,7 @@ function handlePrint() {
 
   .valuation-cards {
     display: grid !important;
-    grid-template-columns: repeat(4, 1fr) !important;
+    grid-template-columns: repeat(3, 1fr) !important;
     gap: 8px !important;
     margin-bottom: 14px !important;
     page-break-inside: avoid;

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue';
-import { useAuthStore } from '../../stores/auth.store';
 import { inventoryService } from '../../services/operations.service';
 import type { StockMovement } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
@@ -10,7 +9,6 @@ import AppBadge from '../../components/common/AppBadge.vue';
 import AppPeriodNavigator from '../../components/common/AppPeriodNavigator.vue';
 import AppPagination from '../../components/common/AppPagination.vue';
 
-const authStore = useAuthStore();
 const movements = ref<StockMovement[]>([]);
 const loading = ref(true);
 const searchQuery = ref('');
@@ -27,12 +25,6 @@ onMounted(async () => {
   if (!activeRange.value) {
     await fetchMovements();
   }
-});
-
-// Watch warehouse changes to refresh
-watch(() => authStore.activeWarehouseId, async () => {
-  page.value = 1;
-  await fetchMovements();
 });
 
 watch(typeFilter, async () => {
@@ -65,7 +57,6 @@ async function fetchMovements() {
   loading.value = true;
   try {
     const res = await inventoryService.getMovements({
-      warehouseId: authStore.activeWarehouseId || undefined,
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
       type: typeFilter.value || undefined,
@@ -90,8 +81,6 @@ function getBadgeVariant(type?: string): 'neutral' | 'success' | 'danger' | 'war
     case 'SALE': return 'danger';
     case 'SALE_EDIT': return 'warning';
     case 'SALE_CANCEL': return 'danger';
-    case 'TRANSFER_IN': return 'success';
-    case 'TRANSFER_OUT': return 'warning';
     case 'ADJUSTMENT': return 'neutral';
     default: return 'neutral';
   }
@@ -132,7 +121,7 @@ function getBadgeVariant(type?: string): 'neutral' | 'success' | 'danger' | 'war
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Rechercher par produit, référence, motif, entrepôt..."
+          placeholder="Rechercher par produit, référence, motif..."
           class="search-input"
           @input="onSearchInput"
         />
@@ -145,8 +134,6 @@ function getBadgeVariant(type?: string): 'neutral' | 'success' | 'danger' | 'war
           <option value="SALE">Sortie Vente</option>
           <option value="SALE_EDIT">Modif. Vente</option>
           <option value="SALE_CANCEL">Annulation Vente</option>
-          <option value="TRANSFER_IN">Transfert entrant</option>
-          <option value="TRANSFER_OUT">Transfert sortant</option>
           <option value="ADJUSTMENT">Ajustement inventaire</option>
         </select>
       </div>
@@ -157,10 +144,9 @@ function getBadgeVariant(type?: string): 'neutral' | 'success' | 'danger' | 'war
     </div>
 
     <!-- Table -->
-    <AppTable :loading="loading" :empty="!movements.length" empty-text="Aucun mouvement de stock trouvé pour cette période" :columns-count="7">
+    <AppTable :loading="loading" :empty="!movements.length" empty-text="Aucun mouvement de stock trouvé pour cette période" :columns-count="6">
       <template #header>
         <th>Date & Heure</th>
-        <th>Entrepôt</th>
         <th>Produit</th>
         <th>Type</th>
         <th>Quantité Delta</th>
@@ -170,9 +156,6 @@ function getBadgeVariant(type?: string): 'neutral' | 'success' | 'danger' | 'war
       <template #body>
         <tr v-for="m in movements" :key="m.id">
           <td class="font-mono text-caption">{{ formatDateTime(m.createdAt) }}</td>
-          <td>
-            <strong>{{ m.warehouseName }}</strong>
-          </td>
           <td>
             <strong>{{ m.productName }}</strong>
             <span class="text-caption font-mono" style="display: block;">{{ m.productReference }}</span>

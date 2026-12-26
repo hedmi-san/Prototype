@@ -5,10 +5,6 @@ import { authenticate, requireRole, AuthRequest, logAudit } from '../middleware/
 
 const router = Router();
 
-// ────────────────────────────────────────────────
-// Helper: generate next facture number for the current year
-// Format: {sequence}/{year}  e.g. "208/2026"
-// ────────────────────────────────────────────────
 async function generateFactureNumber(year?: number): Promise<string> {
   const y = year || new Date().getFullYear();
   const suffix = `/${y}`;
@@ -22,18 +18,11 @@ async function generateFactureNumber(year?: number): Promise<string> {
   return `${nextSeq}/${y}`;
 }
 
-// ────────────────────────────────────────────────
-// Helper: map a facture DB row to a camelCase API object
-// ────────────────────────────────────────────────
 function mapFactureRow(r: any, items?: any[]): any {
   return {
     id: r.id,
     saleId: r.sale_id,
     invoiceNumber: r.invoice_number || null,
-    warehouseId: r.warehouse_id || null,
-    warehouseName: r.warehouse_name || null,
-    warehouseAddress: r.warehouse_address || null,
-    warehousePhone: r.warehouse_phone || null,
     factureNumber: r.facture_number,
     factureDate: r.facture_date,
     clientId: r.client_id,
@@ -80,9 +69,6 @@ function mapFactureItemRow(r: any): any {
   };
 }
 
-// ────────────────────────────────────────────────
-// GET /  — list factures (paginated, filterable)
-// ────────────────────────────────────────────────
 router.get('/', authenticate, async (req: AuthRequest, res) => {
   try {
     const page = Math.max(1, Number(req.query.page) || 1);
@@ -96,7 +82,6 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     let baseFromWhere = `
       FROM factures f
       JOIN sales s ON f.sale_id = s.id
-      LEFT JOIN warehouses w ON s.warehouse_id = w.id
       LEFT JOIN users u ON f.created_by = u.id
     `;
 
@@ -109,14 +94,12 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     }
 
     if (startDate) {
-      const formatted = startDate.length === 10 ? `${startDate}` : startDate;
-      params.push(formatted);
+      params.push(startDate);
       whereClauses.push(`f.facture_date >= $${params.length}::date`);
     }
 
     if (endDate) {
-      const formatted = endDate.length === 10 ? `${endDate}` : endDate;
-      params.push(formatted);
+      params.push(endDate);
       whereClauses.push(`f.facture_date <= $${params.length}::date`);
     }
 
@@ -141,7 +124,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const offsetIdx = selectParams.length;
 
     const selectQuery = `
-      SELECT f.*, s.invoice_number, s.warehouse_id, w.name as warehouse_name, w.location as warehouse_address, w.contact_number as warehouse_phone, u.full_name as created_by_name
+      SELECT f.*, s.invoice_number, u.full_name as created_by_name
       ${baseFromWhere}
       ORDER BY f.facture_date DESC, f.id DESC
       LIMIT $${limitIdx} OFFSET $${offsetIdx}
@@ -164,9 +147,6 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
   }
 });
 
-// ────────────────────────────────────────────────
-// GET /sales-without-facture  — list sales that don't have a facture yet
-// ────────────────────────────────────────────────
 router.get('/sales-without-facture', authenticate, async (req: AuthRequest, res) => {
   try {
     const search = (req.query.search as string | undefined)?.trim();
@@ -224,19 +204,15 @@ router.get('/sales-without-facture', authenticate, async (req: AuthRequest, res)
   }
 });
 
-// ────────────────────────────────────────────────
-// GET /:id  — single facture with items
-// ────────────────────────────────────────────────
 router.get('/:id', authenticate, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!id || isNaN(id)) return sendError(res, 'Invalid facture ID', 400);
 
     const factureRes = await query(`
-      SELECT f.*, s.invoice_number, s.warehouse_id, w.name as warehouse_name, w.location as warehouse_address, w.contact_number as warehouse_phone, u.full_name as created_by_name
+      SELECT f.*, s.invoice_number, u.full_name as created_by_name
       FROM factures f
       JOIN sales s ON f.sale_id = s.id
-      LEFT JOIN warehouses w ON s.warehouse_id = w.id
       LEFT JOIN users u ON f.created_by = u.id
       WHERE f.id = $1
     `, [id]);
@@ -256,9 +232,6 @@ router.get('/:id', authenticate, async (req: AuthRequest, res) => {
   }
 });
 
-// ────────────────────────────────────────────────
-// POST /  — create facture from a sale
-// ────────────────────────────────────────────────
 router.post('/', authenticate, async (req: AuthRequest, res) => {
   try {
     const {
@@ -274,12 +247,11 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       moyenTransport,
       camionNumero,
       chauffeur,
-      itemOverrides,  // optional array of { productId, unitPrice } to override per-item facture price
+      itemOverrides,
     } = req.body;
 
     if (!saleId) return sendError(res, 'saleId is required', 400);
 
-    // Check if sale exists
     const saleRes = await query(`
       SELECT s.id, s.invoice_number, s.client_id, s.customer_name,
              cl.name as client_db_name, cl.code as client_db_code, cl.is_default as client_db_is_default,
@@ -294,13 +266,11 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
     if (saleRes.rows.length === 0) return sendError(res, 'Sale not found', 404);
     const sale = saleRes.rows[0];
 
-    // Check 1:1 — no existing facture for this sale
     const existingRes = await query(`SELECT id FROM factures WHERE sale_id = $1`, [saleId]);
     if (existingRes.rows.length > 0) {
       return sendError(res, `Une facture existe déjà pour cette vente (Facture #${existingRes.rows[0].id})`, 409);
     }
 
-    // Load sale items with product info (including facture_price)
     const saleItemsRes = await query(`
       SELECT si.product_id, si.quantity, si.unit_price as sale_unit_price,
              p.reference, p.name, p.unit, p.purchase_price, p.facture_price, p.tva
@@ -314,7 +284,6 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       return sendError(res, 'Sale has no items', 400);
     }
 
-    // Build override map if provided
     const overrideMap: Record<number, number> = {};
     if (Array.isArray(itemOverrides)) {
       for (const ov of itemOverrides) {
@@ -324,7 +293,6 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       }
     }
 
-    // Determine client info (prioritize payload, fallback to sale customerName if walk-in or custom, then linked client in DB)
     const isWalkIn = sale.client_db_code === 'CLT-COMPTOIR' || Boolean(sale.client_db_is_default) || sale.client_id === 1;
     const defaultName = isWalkIn
       ? (sale.customer_name && !['CLIENT PASSAGER / COMPTOIR', 'CLIENT PASSAGER'].includes(sale.customer_name.toUpperCase()) ? sale.customer_name : (sale.client_db_name || 'Client Passager'))
@@ -339,16 +307,13 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
     const resolvedClientActivite = clientActivite || sale.client_db_activite || null;
     const resolvedClientNis = clientNis || sale.client_db_nis || null;
 
-    // Generate next facture number
     const factureNumber = await generateFactureNumber();
 
     const result = await runTransaction(async (client) => {
-      // Build facture items and calculate totals
       let totalHt = 0;
       const factureItems: any[] = [];
 
       for (const item of saleItemsRes.rows) {
-        // Priority: override > product.facture_price > purchase_price * 0.30
         let unitPrice: number;
         if (overrideMap[item.product_id] !== undefined) {
           unitPrice = overrideMap[item.product_id];
@@ -380,7 +345,6 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       const timbre = Math.round((totalHt + totalTva) * 0.01 * 100) / 100;
       const totalTtc = Math.round((totalHt + totalTva + timbre) * 100) / 100;
 
-      // Insert facture
       const insertRes = await client.query(`
         INSERT INTO factures (
           sale_id, facture_number, facture_date, client_id, client_name, client_address,
@@ -402,7 +366,6 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
 
       const factureId = insertRes.rows[0].id;
 
-      // Insert facture items
       for (const fi of factureItems) {
         await client.query(`
           INSERT INTO facture_items (
@@ -418,12 +381,10 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       return insertRes.rows[0];
     });
 
-    // Re-fetch full facture with items
     const fullFactureRes = await query(`
-      SELECT f.*, s.invoice_number, s.warehouse_id, w.name as warehouse_name, w.location as warehouse_address, w.contact_number as warehouse_phone, u.full_name as created_by_name
+      SELECT f.*, s.invoice_number, u.full_name as created_by_name
       FROM factures f
       JOIN sales s ON f.sale_id = s.id
-      LEFT JOIN warehouses w ON s.warehouse_id = w.id
       LEFT JOIN users u ON f.created_by = u.id
       WHERE f.id = $1
     `, [result.id]);
@@ -439,9 +400,6 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
   }
 });
 
-// ────────────────────────────────────────────────
-// PUT /:id  — update facture (client info, prices, transport, reglement)
-// ────────────────────────────────────────────────
 router.put('/:id', authenticate, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
@@ -462,11 +420,10 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
       moyenTransport,
       camionNumero,
       chauffeur,
-      items,  // optional: array of { id, unitPrice, remisePct } to update item prices
+      items,
     } = req.body;
 
     await runTransaction(async (client) => {
-      // Update facture header fields (only those provided)
       const updates: string[] = [];
       const updateParams: any[] = [];
 
@@ -482,7 +439,6 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
       if (camionNumero !== undefined) { updateParams.push(camionNumero); updates.push(`camion_numero = $${updateParams.length}`); }
       if (chauffeur !== undefined) { updateParams.push(chauffeur); updates.push(`chauffeur = $${updateParams.length}`); }
 
-      // If items are updated, recalculate totals
       if (Array.isArray(items) && items.length > 0) {
         let totalHt = 0;
 
@@ -491,7 +447,6 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
           const newPrice = Number(itemUpdate.unitPrice);
           const remise = Number(itemUpdate.remisePct || 0);
 
-          // Get current quantity
           const currentItem = await client.query(`SELECT quantity FROM facture_items WHERE id = $1 AND facture_id = $2`, [itemUpdate.id, id]);
           if (currentItem.rows.length === 0) continue;
 
@@ -504,7 +459,6 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
           `, [newPrice, remise, lineTotal, itemUpdate.id, id]);
         }
 
-        // Also add totals from items NOT being updated
         const unchangedRes = await client.query(`
           SELECT SUM(total) as unchanged_total FROM facture_items
           WHERE facture_id = $1 AND id != ALL($2::int[])
@@ -529,12 +483,10 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
       }
     });
 
-    // Re-fetch
     const fullRes = await query(`
-      SELECT f.*, s.invoice_number, s.warehouse_id, w.name as warehouse_name, w.location as warehouse_address, w.contact_number as warehouse_phone, u.full_name as created_by_name
+      SELECT f.*, s.invoice_number, u.full_name as created_by_name
       FROM factures f
       JOIN sales s ON f.sale_id = s.id
-      LEFT JOIN warehouses w ON s.warehouse_id = w.id
       LEFT JOIN users u ON f.created_by = u.id
       WHERE f.id = $1
     `, [id]);
@@ -549,9 +501,6 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
   }
 });
 
-// ────────────────────────────────────────────────
-// PATCH /:id/situation  — update situation status
-// ────────────────────────────────────────────────
 router.patch('/:id/situation', authenticate, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
@@ -580,12 +529,10 @@ router.patch('/:id/situation', authenticate, async (req: AuthRequest, res) => {
       `Facture ${existingRes.rows[0].facture_number}: ${oldSituation} → ${situation}${situationNotes ? ` (${situationNotes})` : ''}`
     );
 
-    // Re-fetch
     const fullRes = await query(`
-      SELECT f.*, s.invoice_number, s.warehouse_id, w.name as warehouse_name, w.location as warehouse_address, w.contact_number as warehouse_phone, u.full_name as created_by_name
+      SELECT f.*, s.invoice_number, u.full_name as created_by_name
       FROM factures f
       JOIN sales s ON f.sale_id = s.id
-      LEFT JOIN warehouses w ON s.warehouse_id = w.id
       LEFT JOIN users u ON f.created_by = u.id
       WHERE f.id = $1
     `, [id]);
@@ -598,10 +545,7 @@ router.patch('/:id/situation', authenticate, async (req: AuthRequest, res) => {
   }
 });
 
-// ────────────────────────────────────────────────
-// DELETE /:id  — delete a facture (only if ACTIVE)
-// ────────────────────────────────────────────────
-router.delete('/:id', authenticate, requireRole('ADMIN', 'SUPER_MANAGER'), async (req: AuthRequest, res) => {
+router.delete('/:id', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     if (!id || isNaN(id)) return sendError(res, 'Invalid facture ID', 400);

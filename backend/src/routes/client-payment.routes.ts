@@ -1,16 +1,13 @@
 import { Router, Response } from 'express';
 import { query, runTransaction } from '../db/database.js';
 import { sendSuccess, sendError } from '../common/response.js';
-import { generateCsv, sendCsv, CsvColumn } from '../common/csv.js';
-import { authenticate, requireRole, AuthRequest, logAudit, validateWarehouseScope, enforceWarehouseScope } from '../middleware/auth.js';
+import { authenticate, requireRole, AuthRequest, logAudit } from '../middleware/auth.js';
 
 const router = Router();
 
 // GET /api/client-payments - List all payments with pagination & filters
 router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    const requestedWarehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
-    const warehouseId = enforceWarehouseScope(req.user, requestedWarehouseId);
     const clientId = req.query.clientId ? Number(req.query.clientId) : undefined;
     const startDate = req.query.startDate as string | undefined;
     const endDate = req.query.endDate as string | undefined;
@@ -22,16 +19,10 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
     let baseFromWhere = `
       FROM client_payments cp
       JOIN clients c ON cp.client_id = c.id
-      JOIN warehouses w ON cp.warehouse_id = w.id
       JOIN users u ON cp.created_by = u.id
     `;
     const whereClauses: string[] = [];
     const params: any[] = [];
-
-    if (warehouseId) {
-      params.push(warehouseId);
-      whereClauses.push(`cp.warehouse_id = $${params.length}`);
-    }
 
     if (clientId) {
       params.push(clientId);
@@ -64,22 +55,18 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
       baseFromWhere += ' WHERE ' + whereClauses.join(' AND ');
     }
 
-    // Count
     const countRes = await query(`SELECT COUNT(*) as count ${baseFromWhere}`, params);
     const total = Number(countRes.rows[0]?.count || 0);
 
-    // Sum total collected in this filtered view
     const sumRes = await query(`SELECT COALESCE(SUM(cp.amount), 0) as total_sum ${baseFromWhere}`, params);
     const totalAmountSum = Number(sumRes.rows[0]?.total_sum || 0);
 
-    // Select paginated
     const selectParams = [...params, limit, offset];
     const limitIdx = selectParams.length - 1;
     const offsetIdx = selectParams.length;
 
     const selectQuery = `
       SELECT cp.*, c.name as client_name, c.code as client_code, c.phone as client_phone,
-             w.name as warehouse_name, w.code as warehouse_code,
              u.full_name as created_by_name
       ${baseFromWhere}
       ORDER BY cp.payment_date DESC, cp.id DESC
@@ -121,9 +108,6 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
       clientName: p.client_name,
       clientCode: p.client_code,
       clientPhone: p.client_phone,
-      warehouseId: p.warehouse_id,
-      warehouseName: p.warehouse_name,
-      warehouseCode: p.warehouse_code,
       amount: Number(p.amount),
       paymentMethod: p.payment_method,
       referenceNumber: p.reference_number || '',
@@ -149,8 +133,7 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
       },
     });
   } catch (err: any) {
-    const isAccessDenied = err.message?.includes('Access denied');
-    return sendError(res, err.message, isAccessDenied ? 403 : 500);
+    return sendError(res, err.message, 500);
   }
 });
 
@@ -160,11 +143,9 @@ router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
     const id = Number(req.params.id);
     const paymentRes = await query(`
       SELECT cp.*, c.name as client_name, c.code as client_code, c.phone as client_phone, c.address as client_address,
-             w.name as warehouse_name, w.code as warehouse_code, w.location as warehouse_location, w.contact_number as warehouse_phone,
              u.full_name as created_by_name
       FROM client_payments cp
       JOIN clients c ON cp.client_id = c.id
-      JOIN warehouses w ON cp.warehouse_id = w.id
       JOIN users u ON cp.created_by = u.id
       WHERE cp.id = $1
     `, [id]);
@@ -172,14 +153,6 @@ router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
     const p = paymentRes.rows[0];
     if (!p) {
       return sendError(res, `Payment not found with id ${id}`, 404);
-    }
-
-    if (req.user) {
-      try {
-        validateWarehouseScope(req.user, p.warehouse_id);
-      } catch (err: any) {
-        return sendError(res, err.message, 403);
-      }
     }
 
     const allocRes = await query(`
@@ -206,11 +179,6 @@ router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
       clientCode: p.client_code,
       clientPhone: p.client_phone,
       clientAddress: p.client_address,
-      warehouseId: p.warehouse_id,
-      warehouseName: p.warehouse_name,
-      warehouseCode: p.warehouse_code,
-      warehousePhone: p.warehouse_phone,
-      warehouseLocation: p.warehouse_location,
       amount: Number(p.amount),
       paymentMethod: p.payment_method,
       referenceNumber: p.reference_number || '',
@@ -227,14 +195,13 @@ router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
   }
 });
 
-// POST /api/client-payments - Record new payment (Versement) with ACID ledger transaction
-router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res: Response) => {
+// POST /api/client-payments - Record new payment (Versement)
+router.post('/', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res: Response) => {
   try {
-    const { clientId, warehouseId, amount, paymentMethod, referenceNumber, paymentDate, notes, allocations } = req.body;
+    const { clientId, amount, paymentMethod, referenceNumber, paymentDate, notes, allocations } = req.body;
 
     const numClientId = Number(clientId);
     const numAmount = Number(amount);
-    const targetWhId = Number(warehouseId) || req.user?.warehouseId || 1;
 
     if (!numClientId) {
       return sendError(res, 'Le client est obligatoire', 400);
@@ -243,16 +210,7 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
       return sendError(res, 'Le montant du versement doit être supérieur à 0', 400);
     }
 
-    if (req.user) {
-      try {
-        validateWarehouseScope(req.user, targetWhId);
-      } catch (err: any) {
-        return sendError(res, err.message, 403);
-      }
-    }
-
     const paymentResult = await runTransaction(async (dbClient) => {
-      // 1. Lock client row
       const clientRes = await dbClient.query('SELECT id, name, code, current_balance, is_default, active FROM clients WHERE id = $1 FOR UPDATE', [numClientId]);
       const client = clientRes.rows[0];
       if (!client) {
@@ -265,7 +223,6 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
         throw new Error(`Le client ${client.name} est inactif`);
       }
 
-      // 2. Validate allocations if provided
       let totalAllocated = 0;
       if (allocations && Array.isArray(allocations) && allocations.length > 0) {
         for (const alloc of allocations) {
@@ -301,19 +258,16 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
         }
       }
 
-      // 3. Generate Payment Number
       const paymentNumber = `PAY-${Date.now().toString().slice(-8)}`;
       const formattedDate = paymentDate ? new Date(paymentDate).toISOString() : new Date().toISOString();
 
-      // 4. Create Payment Row (temporarily without transaction_id)
       const payInsertRes = await dbClient.query(`
-        INSERT INTO client_payments (payment_number, client_id, warehouse_id, amount, payment_method, reference_number, payment_date, notes, created_by, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+        INSERT INTO client_payments (payment_number, client_id, amount, payment_method, reference_number, payment_date, notes, created_by, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
         RETURNING id
       `, [
         paymentNumber,
         numClientId,
-        targetWhId,
         numAmount,
         paymentMethod || 'CASH',
         referenceNumber || '',
@@ -323,9 +277,8 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
       ]);
       const paymentId = payInsertRes.rows[0].id;
 
-      // 5. Create Ledger Transaction (Credit increases / debt decreases)
       const prevBal = Number(client.current_balance || 0);
-      const newBal = prevBal - numAmount; // Credit reduces debt / increases advance
+      const newBal = prevBal - numAmount;
 
       const methodLabel = paymentMethod === 'CHECK' ? 'Chèque' : paymentMethod === 'BANK_TRANSFER' ? 'Virement' : paymentMethod === 'CARD' ? 'Carte' : 'Espèces';
       const refDesc = referenceNumber ? ` (Réf: ${referenceNumber})` : '';
@@ -333,13 +286,12 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
 
       const txInsertRes = await dbClient.query(`
         INSERT INTO client_transactions (
-          client_id, warehouse_id, type, reference_type, reference_id,
+          client_id, type, reference_type, reference_id,
           debit, credit, running_balance, description, transaction_date, created_by, created_at
-        ) VALUES ($1, $2, 'PAYMENT', 'CLIENT_PAYMENT', $3, 0, $4, $5, $6, $7, $8, NOW())
+        ) VALUES ($1, 'PAYMENT', 'CLIENT_PAYMENT', $2, 0, $3, $4, $5, $6, $7, NOW())
         RETURNING id
       `, [
         numClientId,
-        targetWhId,
         paymentId,
         numAmount,
         newBal,
@@ -349,13 +301,9 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
       ]);
       const transactionId = txInsertRes.rows[0].id;
 
-      // Link payment to transaction
       await dbClient.query('UPDATE client_payments SET transaction_id = $1 WHERE id = $2', [transactionId, paymentId]);
-
-      // 6. Update Client Cached Balance
       await dbClient.query('UPDATE clients SET current_balance = $1, updated_at = NOW() WHERE id = $2', [newBal, numClientId]);
 
-      // 7. Insert Allocations and update sales paid_amount / payment_status
       if (allocations && Array.isArray(allocations) && allocations.length > 0) {
         for (const alloc of allocations) {
           const allocAmt = Number(alloc.amount);
@@ -395,8 +343,7 @@ router.post('/', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 
       'CLIENT_PAYMENT_RECORDED',
       'CLIENT_PAYMENT',
       paymentResult.id,
-      `Versement de ${numAmount} DZD enregistré pour le client ${paymentResult.clientName} (${paymentResult.paymentNumber})`,
-      targetWhId
+      `Versement de ${numAmount} DZD enregistré pour le client ${paymentResult.clientName} (${paymentResult.paymentNumber})`
     );
 
     return sendSuccess(res, paymentResult, 'Versement enregistré avec succès', 201);

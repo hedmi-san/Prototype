@@ -23,11 +23,9 @@ router.post('/login', loginLimiter, async (req, res) => {
             return sendError(res, 'Username and password are required', 400);
         }
         const sql = `
-      SELECT u.id, u.username, u.password_hash, u.full_name, u.role_id, r.name as role_name,
-             u.warehouse_id, w.name as warehouse_name, u.active
+      SELECT u.id, u.username, u.password_hash, u.full_name, u.role_id, r.name as role_name, u.active
       FROM users u
       JOIN roles r ON u.role_id = r.id
-      LEFT JOIN warehouses w ON u.warehouse_id = w.id
       WHERE u.username = $1
     `;
         const result = await query(sql, [username]);
@@ -44,11 +42,9 @@ router.post('/login', loginLimiter, async (req, res) => {
             username: user.username,
             fullName: user.full_name,
             role: user.role_name,
-            warehouseId: user.warehouse_id,
-            warehouseName: user.warehouse_name,
         };
         const token = generateToken(userContext);
-        await logAudit(userContext, 'LOGIN', 'USER', user.id, 'User logged in successfully', user.warehouse_id);
+        await logAudit(userContext, 'LOGIN', 'USER', user.id, 'User logged in successfully');
         return sendSuccess(res, {
             token,
             type: 'Bearer',
@@ -57,8 +53,6 @@ router.post('/login', loginLimiter, async (req, res) => {
             username: user.username,
             fullName: user.full_name,
             role: user.role_name,
-            warehouseId: user.warehouse_id,
-            warehouseName: user.warehouse_name,
         }, 'Authentication successful');
     }
     catch (err) {

@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue';
-import { useAuthStore } from '../../stores/auth.store';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import { saleService, factureService } from '../../services/operations.service';
 import { productService } from '../../services/catalog.service';
 import { employeeService } from '../../services/admin-reports.service';
-import type { Sale, Product, Employee, SaleFulfillmentLine, Facture, SaleWithoutFacture, FactureSituation } from '../../types';
+import type { Sale, Product, Employee, Facture, SaleWithoutFacture, FactureSituation } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
-import { formatCurrency, formatDate, formatDateTime, formatNumber, formatSaleStatus } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
 import AppTable from '../../components/common/AppTable.vue';
 import AppButton from '../../components/common/AppButton.vue';
 import AppBadge from '../../components/common/AppBadge.vue';
@@ -17,11 +15,8 @@ import AppPeriodNavigator from '../../components/common/AppPeriodNavigator.vue';
 import AppPagination from '../../components/common/AppPagination.vue';
 import ConfirmDialog from '../../components/common/ConfirmDialog.vue';
 import InvoiceDocument from '../../components/sales/InvoiceDocument.vue';
-import PickupSlipDocument from '../../components/sales/PickupSlipDocument.vue';
 import FactureDocument from '../../components/sales/FactureDocument.vue';
 
-const authStore = useAuthStore();
-const warehouseStore = useWarehouseStore();
 const sales = ref<Sale[]>([]);
 const products = ref<Product[]>([]);
 const employees = ref<Employee[]>([]);
@@ -79,41 +74,7 @@ const cancelling = ref(false);
 const exporting = ref(false);
 
 // Tabs state
-const activeMainTab = ref<'sales' | 'pickups' | 'factures'>('sales');
-
-// Pending pickups queue state
-const pendingPickups = ref<SaleFulfillmentLine[]>([]);
-const pendingPickupsLoading = ref(false);
-const pendingPickupsCount = ref(0);
-const pickupsPage = ref(1);
-const pickupsLimit = ref(25);
-const pickupsTotal = ref(0);
-const pickupsTotalPages = ref(1);
-const pickupsSearch = ref('');
-
-// Modals for pickups
-const showFulfillModal = ref(false);
-const selectedFulfillLine = ref<SaleFulfillmentLine | null>(null);
-const fulfillPaymentMethod = ref('CASH');
-const fulfillConfirmed = ref(false);
-const fulfilling = ref(false);
-const fulfillError = ref('');
-
-const showSlipModal = ref(false);
-const selectedSlipLine = ref<SaleFulfillmentLine | null>(null);
-const returnToInvoiceOnSlipClose = ref(false);
-
-const showReassignModal = ref(false);
-const selectedReassignLine = ref<SaleFulfillmentLine | null>(null);
-const reassignWarehouseId = ref<number>(0);
-const reassignQuantity = ref<number>(1);
-const reassignPaymentStatus = ref<'PAID' | 'COLLECT_ON_PICKUP'>('PAID');
-const reassigning = ref(false);
-const reassignError = ref('');
-
-const showCancelLineDialog = ref(false);
-const cancellingLine = ref<SaleFulfillmentLine | null>(null);
-const cancellingLineLoading = ref(false);
+const activeMainTab = ref<'sales' | 'factures'>('sales');
 
 // Factures tab state
 const factures = ref<Facture[]>([]);
@@ -163,32 +124,8 @@ const updatingSituation = ref(false);
 
 const cancelError = ref('');
 
-const isCancelBlocked = computed(() => {
-  if (!cancellingSale.value) return false;
-  if (cancellingSale.value.hasInterWarehouseFulfillment) {
-    const lines = cancellingSale.value.fulfillmentLines || [];
-    const fulfilled = lines.filter((l) => l.fulfillmentStatus === 'FULFILLED');
-    const pending = lines.filter((l) => l.fulfillmentStatus === 'PENDING_PICKUP');
-    return fulfilled.length > 0 && pending.length === 0;
-  }
-  return false;
-});
-
 const cancelDialogMessage = computed(() => {
   if (!cancellingSale.value) return '';
-  if (cancellingSale.value.hasInterWarehouseFulfillment) {
-    const lines = cancellingSale.value.fulfillmentLines || [];
-    const fulfilled = lines.filter((l) => l.fulfillmentStatus === 'FULFILLED');
-    const pending = lines.filter((l) => l.fulfillmentStatus === 'PENDING_PICKUP');
-
-    if (fulfilled.length > 0 && pending.length === 0) {
-      return 'Tous les articles de cette vente inter-dépôts ont déjà été délivrés et retirés physiquement par le client. L\'annulation directe n\'est pas autorisée. Veuillez utiliser la gestion des retours clients.';
-    } else if (fulfilled.length > 0 && pending.length > 0) {
-      return `Attention : cette vente comporte ${fulfilled.length} article(s) déjà retiré(s) et ${pending.length} article(s) encore en attente de retrait. L'annulation va libérer les réservations des articles en attente et faire passer la vente en statut PARTIELLEMENT ANNULÉE (PARTIALLY_CANCELLED). Les articles retirés restent définitifs.`;
-    } else {
-      return `Cette vente inter-dépôts comporte des articles en attente de retrait. L'annulation va libérer toutes les réservations de stock et annuler intégralement la vente.`;
-    }
-  }
   return `Êtes-vous sûr de vouloir annuler la vente ${cancellingSale.value.invoiceNumber} ? Le stock physique sera réintégré et les écritures financières compensées.`;
 });
 
@@ -205,26 +142,11 @@ onMounted(async () => {
   await Promise.all([
     fetchProducts(),
     fetchEmployees(),
-    fetchPickupsCount(),
-    warehouseStore.fetchWarehouses(),
   ]);
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleSaleComboboxClickOutside);
-});
-
-// Watch warehouse changes to refresh sales
-watch(() => authStore.activeWarehouseId, async (newWhId) => {
-  page.value = 1;
-  await Promise.all([
-    fetchSales(),
-    fetchEmployees(newWhId || undefined),
-    fetchPickupsCount(),
-  ]);
-  if (activeMainTab.value === 'pickups') {
-    fetchPendingPickups();
-  }
 });
 
 watch(paymentStatusFilter, () => {
@@ -257,7 +179,6 @@ async function fetchSales() {
   loading.value = true;
   try {
     const res = await saleService.getSales({
-      warehouseId: authStore.activeWarehouseId || undefined,
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
       paymentStatus: paymentStatusFilter.value !== 'all' ? paymentStatusFilter.value : undefined,
@@ -280,7 +201,6 @@ async function handleExportCsv() {
   exporting.value = true;
   try {
     await saleService.exportSalesCsv({
-      warehouseId: authStore.activeWarehouseId || undefined,
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
       paymentStatus: paymentStatusFilter.value !== 'all' ? paymentStatusFilter.value : undefined,
@@ -301,10 +221,9 @@ async function fetchProducts() {
   }
 }
 
-async function fetchEmployees(warehouseId?: number, preserveEmployeeId?: number | null) {
+async function fetchEmployees(preserveEmployeeId?: number | null) {
   try {
     const activeEmps = await employeeService.getEmployees({
-      warehouseId: warehouseId || authStore.activeWarehouseId || undefined,
       status: 'ACTIVE',
     });
 
@@ -350,7 +269,7 @@ async function viewInvoice(sale: Sale) {
 
 async function openEditModal(sale: Sale) {
   editingSale.value = sale;
-  await fetchEmployees(sale.warehouseId, sale.employeeId);
+  await fetchEmployees(sale.employeeId);
   editForm.value = {
     employeeId: sale.employeeId || null,
     customerName: sale.customerName || '',
@@ -455,41 +374,9 @@ async function handleConfirmCancel() {
   }
 }
 
-async function fetchPendingPickups() {
-  pendingPickupsLoading.value = true;
-  try {
-    const res = await saleService.getPendingPickups({
-      warehouseId: authStore.activeWarehouseId || undefined,
-      page: pickupsPage.value,
-      limit: pickupsLimit.value,
-      search: pickupsSearch.value.trim() || undefined,
-    });
-    pendingPickups.value = res.items;
-    pickupsTotal.value = res.pagination.total;
-    pickupsTotalPages.value = res.pagination.totalPages;
-  } catch (err) {
-    console.error('Failed to load pending pickups', err);
-  } finally {
-    pendingPickupsLoading.value = false;
-  }
-}
-
-async function fetchPickupsCount() {
-  try {
-    pendingPickupsCount.value = await saleService.getPendingPickupsCount(
-      authStore.activeWarehouseId || undefined
-    );
-  } catch (err) {
-    console.error('Failed to load pending pickups count', err);
-  }
-}
-
-function switchMainTab(tab: 'sales' | 'pickups' | 'factures') {
+function switchMainTab(tab: 'sales' | 'factures') {
   activeMainTab.value = tab;
-  if (tab === 'pickups') {
-    pickupsPage.value = 1;
-    fetchPendingPickups();
-  } else if (tab === 'factures') {
+  if (tab === 'factures') {
     facturesPage.value = 1;
     fetchFactures();
   } else {
@@ -735,133 +622,6 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
   if (sit === 'DETAINED') return 'warning';
   return 'danger';
 }
-
-let pickupsSearchTimeout: any = null;
-function onPickupsSearchInput() {
-  clearTimeout(pickupsSearchTimeout);
-  pickupsSearchTimeout = setTimeout(async () => {
-    pickupsPage.value = 1;
-    await fetchPendingPickups();
-  }, 300);
-}
-
-function onPickupsPageChange(payload: { page: number; limit: number }) {
-  pickupsPage.value = payload.page;
-  pickupsLimit.value = payload.limit;
-  fetchPendingPickups();
-}
-
-function formatTtlRemaining(expiresAt?: string): { text: string; status: 'ok' | 'warning' | 'danger' } {
-  if (!expiresAt) return { text: '120h standard', status: 'ok' };
-  const exp = new Date(expiresAt).getTime();
-  const now = Date.now();
-  const diffMs = exp - now;
-
-  if (diffMs <= 0) {
-    return { text: 'Expiré (TTL dépassé)', status: 'danger' };
-  }
-
-  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-  const diffDays = Math.floor(diffHours / 24);
-  const remHours = diffHours % 24;
-
-  if (diffDays >= 2) {
-    return { text: `${diffDays}j ${remHours}h restant`, status: 'ok' };
-  } else if (diffHours >= 12) {
-    return { text: `${diffHours}h restantes`, status: 'warning' };
-  } else {
-    return { text: `${diffHours}h restantes (urgent)`, status: 'danger' };
-  }
-}
-
-function openFulfillModal(line: SaleFulfillmentLine) {
-  selectedFulfillLine.value = line;
-  fulfillPaymentMethod.value = 'CASH';
-  fulfillConfirmed.value = false;
-  fulfillError.value = '';
-  showFulfillModal.value = true;
-}
-
-async function handleConfirmFulfill() {
-  if (!selectedFulfillLine.value) return;
-  fulfilling.value = true;
-  fulfillError.value = '';
-  try {
-    await saleService.fulfillPickupLine(selectedFulfillLine.value.id, {
-      paymentMethod: selectedFulfillLine.value.paymentStatus === 'COLLECT_ON_PICKUP' ? fulfillPaymentMethod.value : undefined,
-    });
-    showFulfillModal.value = false;
-    await Promise.all([fetchPendingPickups(), fetchPickupsCount()]);
-  } catch (err: any) {
-    fulfillError.value = err.response?.data?.message || 'Échec de la validation du retrait';
-  } finally {
-    fulfilling.value = false;
-  }
-}
-
-function openSlipModal(line: SaleFulfillmentLine) {
-  selectedSlipLine.value = line;
-  if (showInvoiceModal.value) {
-    showInvoiceModal.value = false;
-    returnToInvoiceOnSlipClose.value = true;
-  }
-  showSlipModal.value = true;
-}
-
-function handleCloseSlipModal() {
-  showSlipModal.value = false;
-  if (returnToInvoiceOnSlipClose.value) {
-    returnToInvoiceOnSlipClose.value = false;
-    showInvoiceModal.value = true;
-  }
-}
-
-function openReassignModal(line: SaleFulfillmentLine) {
-  selectedReassignLine.value = line;
-  reassignWarehouseId.value = line.fulfillmentWarehouseId;
-  reassignQuantity.value = line.quantity;
-  reassignPaymentStatus.value = line.paymentStatus;
-  reassignError.value = '';
-  showReassignModal.value = true;
-}
-
-async function handleSaveReassign() {
-  if (!selectedReassignLine.value) return;
-  reassigning.value = true;
-  reassignError.value = '';
-  try {
-    await saleService.updatePickupLine(selectedReassignLine.value.id, {
-      fulfillmentWarehouseId: reassignWarehouseId.value,
-      quantity: reassignQuantity.value,
-      paymentStatus: reassignPaymentStatus.value,
-    });
-    showReassignModal.value = false;
-    await Promise.all([fetchPendingPickups(), fetchPickupsCount()]);
-  } catch (err: any) {
-    reassignError.value = err.response?.data?.message || 'Échec de la réaffectation';
-  } finally {
-    reassigning.value = false;
-  }
-}
-
-function promptCancelLine(line: SaleFulfillmentLine) {
-  cancellingLine.value = line;
-  showCancelLineDialog.value = true;
-}
-
-async function handleConfirmCancelLine() {
-  if (!cancellingLine.value) return;
-  cancellingLineLoading.value = true;
-  try {
-    await saleService.cancelPickupLine(cancellingLine.value.id);
-    showCancelLineDialog.value = false;
-    await Promise.all([fetchPendingPickups(), fetchPickupsCount()]);
-  } catch (err) {
-    console.error('Failed to cancel pickup line', err);
-  } finally {
-    cancellingLineLoading.value = false;
-  }
-}
 </script>
 
 <template>
@@ -880,7 +640,7 @@ async function handleConfirmCancelLine() {
           </svg>
           Exporter CSV
         </AppButton>
-        <router-link v-if="!authStore.isReadOnly" to="/sales/new">
+        <router-link to="/sales/new">
           <AppButton variant="primary">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="12" y1="5" x2="12" y2="19" />
@@ -906,17 +666,6 @@ async function handleConfirmCancelLine() {
           <polyline points="10 9 9 9 8 9" />
         </svg>
         Toutes les Ventes
-      </button>
-      <button
-        :class="['main-tab-btn', { active: activeMainTab === 'pickups' }]"
-        @click="switchMainTab('pickups')"
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-          <circle cx="12" cy="10" r="3" />
-        </svg>
-        Retraits en Attente (Inter-Dépôts)
-        <span v-if="pendingPickupsCount > 0" class="tab-badge">{{ pendingPickupsCount }}</span>
       </button>
       <button
         :class="['main-tab-btn', { active: activeMainTab === 'factures' }]"
@@ -951,7 +700,7 @@ async function handleConfirmCancelLine() {
           <input
             v-model="searchQuery"
             type="text"
-            placeholder="Rechercher par n° facture, nom client, agent de suivi, entrepôt..."
+            placeholder="Rechercher par n° facture, nom client, agent de suivi..."
             class="search-input"
             @input="onSearchInput"
           />
@@ -990,10 +739,9 @@ async function handleConfirmCancelLine() {
       </div>
 
       <!-- Table -->
-      <AppTable :loading="loading" :empty="!sales.length" empty-text="Aucune vente enregistrée pour cette période" :columns-count="8">
+      <AppTable :loading="loading" :empty="!sales.length" empty-text="Aucune vente enregistrée pour cette période" :columns-count="7">
         <template #header>
           <th>N° Bon</th>
-          <th>Entrepôt</th>
           <th>Client</th>
           <th>Agent de suivi</th>
           <th>Montant Total</th>
@@ -1004,7 +752,6 @@ async function handleConfirmCancelLine() {
         <template #body>
           <tr v-for="sale in sales" :key="sale.id">
             <td class="font-mono font-bold">{{ sale.invoiceNumber }}</td>
-            <td>{{ sale.warehouseName }}</td>
             <td>
               <router-link
                 v-if="sale.clientId && sale.clientId > 1 && sale.clientCode !== 'CLT-COMPTOIR' && !sale.clientIsDefault"
@@ -1032,13 +779,6 @@ async function handleConfirmCancelLine() {
                 class="badge-payment cancelled"
               >
                 Annulée
-              </span>
-              <span
-                v-else-if="sale.status === 'PARTIALLY_CANCELLED'"
-                class="badge-payment partial"
-                title="Partiellement annulée : certaines lignes ont été retirées, les lignes en attente ont été annulées"
-              >
-                Part. Annulée
               </span>
               <span
                 v-else-if="sale.paymentStatus === 'PAID'"
@@ -1085,7 +825,7 @@ async function handleConfirmCancelLine() {
                   Facture
                 </button>
                 <button
-                  v-else-if="sale.status !== 'CANCELLED' && !authStore.isReadOnly"
+                  v-else-if="sale.status !== 'CANCELLED'"
                   class="icon-action-btn btn-create-facture"
                   title="Émettre une facture fiscale pour cette vente"
                   @click="openCreateFactureForSale(sale)"
@@ -1099,7 +839,7 @@ async function handleConfirmCancelLine() {
                   Facturer
                 </button>
 
-                <template v-if="(sale.status === 'COMPLETED' || sale.status === 'PENDING_PICKUP') && !authStore.isReadOnly">
+                <template v-if="sale.status === 'COMPLETED'">
                   <button class="icon-action-btn" title="Modifier les lignes de vente" @click="openEditModal(sale)">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                       <path d="M11 4H4a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
@@ -1134,155 +874,7 @@ async function handleConfirmCancelLine() {
       />
     </div>
 
-    <!-- TAB 2: PENDING PICKUPS QUEUE (INTER-WAREHOUSE) -->
-    <div v-else-if="activeMainTab === 'pickups'" class="tab-pane">
-      <!-- Pickups Filter Bar -->
-      <div class="filter-bar">
-        <div class="search-box">
-          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          <input
-            v-model="pickupsSearch"
-            type="text"
-            placeholder="Rechercher par code bon, n° facture, client, article..."
-            class="search-input"
-            @input="onPickupsSearchInput"
-          />
-        </div>
-        <div class="count-badge text-muted font-mono">
-          {{ pickupsTotal }} {{ pickupsTotal > 1 ? 'retraits en attente' : 'retrait en attente' }}
-        </div>
-      </div>
-
-      <!-- Pickups Table -->
-      <AppTable :loading="pendingPickupsLoading" :empty="!pendingPickups.length" empty-text="Aucun retrait en attente pour cet entrepôt" :columns-count="8">
-        <template #header>
-          <th>N° Bon de Retrait</th>
-          <th>Bon Parente</th>
-          <th>Client</th>
-          <th>Dépôt Vendeur</th>
-          <th>Article & Quantité</th>
-          <th>Règlement</th>
-          <th>Délai Retrait</th>
-          <th>Actions</th>
-        </template>
-        <template #body>
-          <tr v-for="line in pendingPickups" :key="line.id">
-            <td>
-              <span class="voucher-tag font-mono font-bold">{{ line.pickupVoucherCode || line.voucherCode }}</span>
-            </td>
-            <td class="font-mono font-bold">
-              {{ line.invoiceNumber || `#${line.saleId}` }}
-            </td>
-            <td>
-              <strong>{{ line.customerName || 'Client Comptoir' }}</strong>
-              <span v-if="line.customerPhone" class="text-caption text-muted" style="display: block;">
-                {{ line.customerPhone }}
-              </span>
-            </td>
-            <td>
-              <span class="origin-warehouse-pill">{{ line.originWarehouseName || 'Dépôt Vendeur' }}</span>
-            </td>
-            <td>
-              <div><strong>{{ line.productName || 'Article' }}</strong></div>
-              <span class="text-caption font-mono text-muted">Réf: {{ line.productReference || '-' }}</span>
-              <span class="qty-pill">x {{ line.quantity }}</span>
-            </td>
-            <td>
-              <span
-                v-if="line.paymentStatus === 'PAID'"
-                class="badge-payment paid"
-                title="Article déjà réglé à l'entrepôt d'origine"
-              >
-                ✓ Déjà réglé
-              </span>
-              <span
-                v-else-if="line.paymentStatus === 'COLLECT_ON_PICKUP'"
-                class="badge-payment collect"
-                title="À encaisser obligatoirement avant remise du matériel"
-              >
-                À encaisser au retrait
-              </span>
-            </td>
-            <td>
-              <span
-                :class="['ttl-chip', formatTtlRemaining(line.reservationExpiresAt || line.expiresAt).status]"
-              >
-                {{ formatTtlRemaining(line.reservationExpiresAt || line.expiresAt).text }}
-              </span>
-            </td>
-            <td>
-              <div class="action-buttons">
-                <button
-                  v-if="!authStore.isReadOnly"
-                  class="icon-action-btn btn-fulfill-action"
-                  title="Délivrer et enregistrer le retrait client"
-                  @click="openFulfillModal(line)"
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                  Délivrer
-                </button>
-                <button
-                  class="icon-action-btn"
-                  title="Imprimer le bon de retrait"
-                  @click="openSlipModal(line)"
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="6 9 6 2 18 2 18 9" />
-                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
-                    <rect x="6" y="14" width="12" height="8" />
-                  </svg>
-                  Bon
-                </button>
-                <template v-if="!authStore.isReadOnly">
-                  <button
-                    class="icon-action-btn"
-                    title="Réaffecter à un autre entrepôt"
-                    @click="openReassignModal(line)"
-                  >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <path d="M16 3h5v5" />
-                      <path d="M4 20L21 3" />
-                      <path d="M21 16v5h-5" />
-                      <path d="M15 15l6 6" />
-                      <path d="M4 4l5 5" />
-                    </svg>
-                    Réaffecter
-                  </button>
-                  <button
-                    class="icon-action-btn btn-danger-action"
-                    title="Annuler cette ligne de retrait"
-                    @click="promptCancelLine(line)"
-                  >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <line x1="18" y1="6" x2="6" y2="18" />
-                      <line x1="6" y1="6" x2="18" y2="18" />
-                    </svg>
-                    Annuler
-                  </button>
-                </template>
-              </div>
-            </td>
-          </tr>
-        </template>
-      </AppTable>
-
-      <!-- Pickups Pagination -->
-      <AppPagination
-        v-model:page="pickupsPage"
-        v-model:limit="pickupsLimit"
-        :total="pickupsTotal"
-        :total-pages="pickupsTotalPages"
-        :loading="pendingPickupsLoading"
-        @change="onPickupsPageChange"
-      />
-    </div>
-
-    <!-- TAB 3: FACTURES (INVOICE MANAGEMENT) -->
+    <!-- TAB 2: FACTURES (INVOICE MANAGEMENT) -->
     <div v-else-if="activeMainTab === 'factures'" class="tab-pane">
       <!-- Factures Filter Bar -->
       <div class="filter-bar">
@@ -1328,7 +920,7 @@ async function handleConfirmCancelLine() {
         </div>
 
         <div class="header-actions">
-          <AppButton v-if="!authStore.isReadOnly" variant="primary" @click="openCreateFactureModal">
+          <AppButton variant="primary" @click="openCreateFactureModal">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
@@ -1392,7 +984,6 @@ async function handleConfirmCancelLine() {
                   Facture
                 </button>
                 <button
-                  v-if="!authStore.isReadOnly"
                   class="icon-action-btn"
                   title="Changer la situation fiscale (Active, Saisie, Détruite)"
                   @click="openSituationModal(facture)"
@@ -1430,48 +1021,6 @@ async function handleConfirmCancelLine() {
       <div v-if="selectedSale" class="invoice-modal-content">
         <div class="invoice-preview-wrapper">
           <InvoiceDocument :sale="selectedSale" />
-        </div>
-
-        <!-- Inter-warehouse fulfillment lines breakdown -->
-        <div v-if="selectedSale.fulfillmentLines && selectedSale.fulfillmentLines.length > 0" class="fulfillment-breakdown-card no-print">
-          <div class="breakdown-header">
-            <h4>Bons de Retrait Inter-Dépôts Associés</h4>
-            <span class="breakdown-count">{{ selectedSale.fulfillmentLines.length }} ligne(s) déportée(s)</span>
-          </div>
-
-          <div class="fulfillment-lines-list">
-            <div v-for="line in selectedSale.fulfillmentLines" :key="line.id" class="fulfillment-line-item">
-              <div class="line-summary">
-                <div class="line-title">
-                  <span class="font-mono font-bold voucher-badge">{{ line.pickupVoucherCode || line.voucherCode }}</span>
-                  <span class="item-name">{{ line.productName || 'Article' }} &times; {{ line.quantity }}</span>
-                  <span :class="['status-chip', line.fulfillmentStatus.toLowerCase()]">
-                    {{ line.fulfillmentStatus === 'FULFILLED' ? 'Retiré le ' + formatDateTime(line.fulfilledAt) : line.fulfillmentStatus === 'PENDING_PICKUP' ? 'En attente de retrait' : 'Annulé' }}
-                  </span>
-                </div>
-                <div class="line-sub">
-                  <span>Dépôt de retrait : <strong>{{ line.fulfillmentWarehouseName }}</strong></span>
-                  <span class="dot">•</span>
-                  <span>Règlement : <strong>{{ line.paymentStatus === 'PAID' ? 'Déjà payé à l\'origine' : 'À régler au retrait' }}</strong></span>
-                  <span v-if="line.fulfillmentStatus === 'PENDING_PICKUP' && (line.reservationExpiresAt || line.expiresAt)" class="dot">•</span>
-                  <span v-if="line.fulfillmentStatus === 'PENDING_PICKUP' && (line.reservationExpiresAt || line.expiresAt)" :class="['ttl-text', formatTtlRemaining(line.reservationExpiresAt || line.expiresAt).status]">
-                    {{ formatTtlRemaining(line.reservationExpiresAt || line.expiresAt).text }}
-                  </span>
-                </div>
-              </div>
-
-              <div class="line-actions">
-                <AppButton variant="secondary" size="sm" @click="openSlipModal(line)">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="6 9 6 2 18 2 18 9" />
-                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
-                    <rect x="6" y="14" width="12" height="8" />
-                  </svg>
-                  Imprimer le Bon
-                </AppButton>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
       <template #footer>
@@ -1586,172 +1135,13 @@ async function handleConfirmCancelLine() {
       </template>
     </AppModal>
 
-    <!-- Pickup Fulfillment Modal -->
-    <AppModal
-      v-model="showFulfillModal"
-      :title="`Validation du Retrait : ${selectedFulfillLine?.pickupVoucherCode || selectedFulfillLine?.voucherCode || ''}`"
-      max-width="520px"
-    >
-      <div v-if="fulfillError" class="modal-error mb-3">
-        {{ fulfillError }}
-      </div>
-
-      <div v-if="selectedFulfillLine" class="fulfill-modal-body">
-        <div class="fulfill-info-box">
-          <div class="info-row">
-            <span class="info-label">Client :</span>
-            <span class="info-val font-bold">{{ selectedFulfillLine.customerName || 'Client Comptoir' }}</span>
-          </div>
-          <div class="info-row">
-            <span class="info-label">Facture Vente :</span>
-            <span class="info-val font-mono">{{ selectedFulfillLine.invoiceNumber || `#${selectedFulfillLine.saleId}` }}</span>
-          </div>
-          <div class="info-row">
-            <span class="info-label">Dépôt Vendeur :</span>
-            <span class="info-val">{{ selectedFulfillLine.originWarehouseName || 'Dépôt d\'origine' }}</span>
-          </div>
-          <div class="info-row">
-            <span class="info-label">Article & Quantité :</span>
-            <span class="info-val font-bold">{{ selectedFulfillLine.productName }} &times; {{ selectedFulfillLine.quantity }}</span>
-          </div>
-        </div>
-
-        <div v-if="selectedFulfillLine.paymentStatus === 'COLLECT_ON_PICKUP'" class="collect-payment-alert">
-          <div class="alert-title">⚠️ Règlement à encaisser impérativement</div>
-          <p class="alert-desc">
-            Cette marchandise n'a pas été payée à l'origine. Vous devez encaisser le montant dû auprès du client avant de valider la sortie de stock.
-          </p>
-          <div class="app-input-group mt-2">
-            <label class="input-label">Mode d'encaissement</label>
-            <select v-model="fulfillPaymentMethod" class="app-select">
-              <option value="CASH">Espèces (Caisse)</option>
-              <option value="CHECK">Chèque</option>
-              <option value="BANK_TRANSFER">Virement Bancaire</option>
-            </select>
-          </div>
-        </div>
-
-        <div v-else class="prepaid-alert">
-          ✓ Cette marchandise a déjà été réglée lors de la vente à l'entrepôt d'origine. Aucun encaissement n'est requis.
-        </div>
-
-        <label class="confirm-checkbox">
-          <input type="checkbox" v-model="fulfillConfirmed" />
-          <span>Je confirme que le client a présenté le bon valide et que la marchandise a été remise physiquement.</span>
-        </label>
-      </div>
-
-      <template #footer>
-        <AppButton variant="secondary" @click="showFulfillModal = false">Annuler</AppButton>
-        <AppButton
-          variant="primary"
-          :loading="fulfilling"
-          :disabled="!fulfillConfirmed"
-          @click="handleConfirmFulfill"
-        >
-          Confirmer la Remise du Matériel
-        </AppButton>
-      </template>
-    </AppModal>
-
-    <!-- Pickup Slip Document Modal -->
-    <AppModal
-      v-model="showSlipModal"
-      :title="`Bon de Retrait : ${selectedSlipLine?.pickupVoucherCode || selectedSlipLine?.voucherCode || ''}`"
-      max-width="840px"
-      @close="handleCloseSlipModal"
-    >
-      <div v-if="selectedSlipLine" class="slip-preview-container">
-        <PickupSlipDocument :line="selectedSlipLine" />
-      </div>
-      <template #footer>
-        <AppButton variant="secondary" @click="handleCloseSlipModal">Fermer</AppButton>
-        <AppButton variant="primary" onclick="window.print()">Imprimer le Bon</AppButton>
-      </template>
-    </AppModal>
-
-    <!-- Reassign Warehouse Modal -->
-    <AppModal
-      v-model="showReassignModal"
-      :title="`Réaffecter l'Entrepôt de Retrait : ${selectedReassignLine?.pickupVoucherCode || selectedReassignLine?.voucherCode || ''}`"
-      max-width="500px"
-    >
-      <div v-if="reassignError" class="modal-error mb-3">
-        {{ reassignError }}
-      </div>
-
-      <div v-if="selectedReassignLine" class="modal-form">
-        <p class="text-muted text-caption mb-2">
-          Transférez cette ligne de retrait vers un autre entrepôt si le client préfère retirer ailleurs ou si l'entrepôt actuel a un problème de stock.
-        </p>
-
-        <div class="app-input-group">
-          <label class="input-label">Nouvel Entrepôt de Retrait</label>
-          <select v-model.number="reassignWarehouseId" class="app-select" required>
-            <option
-              v-for="wh in warehouseStore.warehouses"
-              :key="wh.id"
-              :value="wh.id"
-            >
-              {{ wh.name }}
-            </option>
-          </select>
-        </div>
-
-        <div class="form-row">
-          <div class="app-input-group">
-            <label class="input-label">Quantité</label>
-            <input
-              v-model.number="reassignQuantity"
-              type="number"
-              min="1"
-              class="app-input"
-              required
-            />
-          </div>
-
-          <div class="app-input-group">
-            <label class="input-label">Statut Règlement</label>
-            <select v-model="reassignPaymentStatus" class="app-select">
-              <option value="PAID">Déjà Réglé (PAID)</option>
-              <option value="COLLECT_ON_PICKUP">À Encaisser au Retrait</option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <template #footer>
-        <AppButton variant="secondary" @click="showReassignModal = false">Annuler</AppButton>
-        <AppButton
-          variant="primary"
-          :loading="reassigning"
-          @click="handleSaveReassign"
-        >
-          Enregistrer la Réaffectation
-        </AppButton>
-      </template>
-    </AppModal>
-
-    <!-- Cancel Line Dialog -->
-    <ConfirmDialog
-      v-model="showCancelLineDialog"
-      title="Annuler la Ligne de Retrait"
-      :message="`Êtes-vous sûr de vouloir annuler le bon de retrait ${cancellingLine?.pickupVoucherCode || cancellingLine?.voucherCode} ? La réservation de stock sur le dépôt de destination sera immédiatement libérée.`"
-      confirm-text="Annuler le Bon & Libérer le Stock"
-      cancel-text="Conserver"
-      variant="danger"
-      :loading="cancellingLineLoading"
-      @confirm="handleConfirmCancelLine"
-    />
-
     <!-- Cancel Sale Dialog -->
     <ConfirmDialog
       v-model="showCancelDialog"
       title="Annuler & Invalider la Facture de Vente"
       :message="cancelDialogMessage"
-      :confirm-text="isCancelBlocked ? '' : 'Annuler la Vente & Réconcilier le Stock'"
-      :cancel-text="isCancelBlocked ? 'Fermer' : 'Conserver la Vente'"
-      :hide-confirm="isCancelBlocked"
+      confirm-text="Annuler la Vente & Réconcilier le Stock"
+      cancel-text="Conserver la Vente"
       :error="cancelError"
       variant="danger"
       :loading="cancelling"

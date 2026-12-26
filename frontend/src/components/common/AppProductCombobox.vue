@@ -6,7 +6,7 @@ import { formatCurrency, formatNumber } from '../../utils/formatters';
 
 interface Props {
   modelValue?: number | null;
-  warehouseStock?: Stock[];
+  stockList?: Stock[];
   placeholder?: string;
   disabled?: boolean;
   required?: boolean;
@@ -15,7 +15,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   modelValue: null,
-  warehouseStock: () => [],
+  stockList: () => [],
   placeholder: 'Rechercher un produit (nom ou référence)...',
   disabled: false,
   required: false,
@@ -168,7 +168,7 @@ const filteredProducts = computed(() => {
 });
 
 function getStockInfo(productId: number) {
-  const stock = props.warehouseStock.find((s) => s.productId === productId);
+  const stock = props.stockList.find((s) => s.productId === productId);
   const qty = stock ? stock.availableQuantity : 0;
   const product = productStore.getProductById(productId);
   const minAlert = product?.minStockAlert ?? 1;
@@ -384,7 +384,7 @@ function handleClickOutside(event: MouseEvent) {
               </div>
               <div class="item-meta">
                 <span class="item-price font-mono">{{ formatCurrency(product.salePrice) }}</span>
-                <span v-if="warehouseStock.length" :class="['item-stock', getStockInfo(product.id).badgeClass]">
+                <span v-if="stockList.length" :class="['item-stock', getStockInfo(product.id).badgeClass]">
                   {{ getStockInfo(product.id).icon }} {{ getStockInfo(product.id).label }}
                 </span>
               </div>

@@ -50,7 +50,7 @@ async function runVerification() {
   await ensureDatabaseExists();
   await initSchema();
 
-  const adminUser = { id: 1, role: 'ADMIN', warehouse_id: 1 };
+  const adminUser = { id: 1, role: 'ADMIN' };
 
   // 1. Check Passager client exists
   const passagerRes = await query('SELECT * FROM clients WHERE is_default = TRUE LIMIT 1');
@@ -131,62 +131,36 @@ async function runVerification() {
   }
   console.log(`[PASS] Passager client statement defaulted strictly to today: ${expectedToday}`);
 
-  // 7. Test dynamic opening balance & warehouse-filtered running balance projection
-  console.log('[TEST] Verifying dynamic opening balance and running balance projection under warehouse filters...');
+  // 7. Test dynamic opening balance & running balance projection
+  console.log('[TEST] Verifying dynamic opening balance and running balance projection...');
   const testClientId = regular.id;
-  const testWh1 = 1;
-  const testWh2 = 2;
   const insertedTxIds: number[] = [];
 
   try {
-    // Insert prior transaction for warehouse 1 (August)
+    // Insert prior transactions (August)
     const tx1 = await query(
-      `INSERT INTO client_transactions (client_id, warehouse_id, type, reference_type, debit, credit, running_balance, description, transaction_date, created_by)
-       VALUES ($1, $2, 'SALE', 'INVOICE', 1000, 0, 1000, 'Test Prior WH1', '2026-08-15 10:00:00', $3) RETURNING id`,
-      [testClientId, testWh1, adminUser.id]
+      `INSERT INTO client_transactions (client_id, type, reference_type, debit, credit, running_balance, description, transaction_date, created_by)
+       VALUES ($1, 'INVOICE', 'SALE', 1000, 0, 1000, 'Test Prior 1', '2026-08-15 10:00:00', $2) RETURNING id`,
+      [testClientId, adminUser.id]
     );
     insertedTxIds.push(tx1.rows[0].id);
 
-    // Insert prior transaction for warehouse 2 (August)
     const tx2 = await query(
-      `INSERT INTO client_transactions (client_id, warehouse_id, type, reference_type, debit, credit, running_balance, description, transaction_date, created_by)
-       VALUES ($1, $2, 'SALE', 'INVOICE', 500, 0, 1500, 'Test Prior WH2', '2026-08-20 10:00:00', $3) RETURNING id`,
-      [testClientId, testWh2, adminUser.id]
+      `INSERT INTO client_transactions (client_id, type, reference_type, debit, credit, running_balance, description, transaction_date, created_by)
+       VALUES ($1, 'INVOICE', 'SALE', 500, 0, 1500, 'Test Prior 2', '2026-08-20 10:00:00', $2) RETURNING id`,
+      [testClientId, adminUser.id]
     );
     insertedTxIds.push(tx2.rows[0].id);
 
-    // Insert current month transaction for warehouse 1 (September)
+    // Insert current month transaction (September)
     const tx3 = await query(
-      `INSERT INTO client_transactions (client_id, warehouse_id, type, reference_type, debit, credit, running_balance, description, transaction_date, created_by)
-       VALUES ($1, $2, 'PAYMENT', 'PAYMENT', 0, 200, 1300, 'Test Current WH1', '2026-09-10 12:00:00', $3) RETURNING id`,
-      [testClientId, testWh1, adminUser.id]
+      `INSERT INTO client_transactions (client_id, type, reference_type, debit, credit, running_balance, description, transaction_date, created_by)
+       VALUES ($1, 'PAYMENT', 'PAYMENT', 0, 200, 1300, 'Test Current', '2026-09-10 12:00:00', $2) RETURNING id`,
+      [testClientId, adminUser.id]
     );
     insertedTxIds.push(tx3.rows[0].id);
 
-    // A. Query Statement for September with WH1 filter
-    const stmtWh1Ctx = createMockContext(
-      adminUser,
-      { id: String(testClientId) },
-      { startDate: '2026-09-01', endDate: '2026-09-30', warehouseId: String(testWh1), page: 1, limit: 10 }
-    );
-    await statementHandler(stmtWh1Ctx.req, stmtWh1Ctx.res);
-    const stmtWh1Data = stmtWh1Ctx.getData();
-
-    if (stmtWh1Ctx.getStatus() !== 200 || !stmtWh1Data?.success) {
-      throw new Error(`Statement query failed with warehouseId filter: status=${stmtWh1Ctx.getStatus()}, data=${JSON.stringify(stmtWh1Data)}`);
-    }
-    // Expected opening balance for WH1 prior to Sept: 1000 - 0 = 1000
-    if (Math.abs(stmtWh1Data.data.openingBalance - 1000) > 0.01) {
-      throw new Error(`Expected WH1 opening balance 1000, got ${stmtWh1Data.data.openingBalance}`);
-    }
-    // Expected closing balance after tx3 (credit 200): 1000 - 200 = 800
-    const tx3Row = stmtWh1Data.data.transactions.find((t: any) => t.id === tx3.rows[0].id);
-    if (!tx3Row || Math.abs(tx3Row.runningBalance - 800) > 0.01) {
-      throw new Error(`Expected projected running balance 800 for WH1, got ${tx3Row?.runningBalance}`);
-    }
-    console.log('[PASS] Dynamic opening balance and running balance projection correct with warehouseId=1 filter (opening: 1000, closing: 800)');
-
-    // B. Query Statement for September across all warehouses
+    // Query Statement for September
     const stmtAllCtx = createMockContext(
       adminUser,
       { id: String(testClientId) },
@@ -195,15 +169,15 @@ async function runVerification() {
     await statementHandler(stmtAllCtx.req, stmtAllCtx.res);
     const stmtAllData = stmtAllCtx.getData();
 
-    // Expected opening balance across all warehouses prior to Sept: 1000 + 500 = 1500
+    // Expected opening balance prior to Sept: 1000 + 500 = 1500
     if (Math.abs(stmtAllData.data.openingBalance - 1500) > 0.01) {
-      throw new Error(`Expected global opening balance 1500, got ${stmtAllData.data.openingBalance}`);
+      throw new Error(`Expected opening balance 1500, got ${stmtAllData.data.openingBalance}`);
     }
     const tx3GlobalRow = stmtAllData.data.transactions.find((t: any) => t.id === tx3.rows[0].id);
     if (!tx3GlobalRow || Math.abs(tx3GlobalRow.runningBalance - 1300) > 0.01) {
-      throw new Error(`Expected global projected running balance 1300, got ${tx3GlobalRow?.runningBalance}`);
+      throw new Error(`Expected projected running balance 1300, got ${tx3GlobalRow?.runningBalance}`);
     }
-    console.log('[PASS] Dynamic opening balance and running balance projection correct across all warehouses (opening: 1500, closing: 1300)');
+    console.log('[PASS] Dynamic opening balance and running balance projection correct (opening: 1500, closing: 1300)');
   } finally {
     // Clean up temporary transactions
     if (insertedTxIds.length > 0) {

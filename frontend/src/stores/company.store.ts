@@ -19,7 +19,6 @@ const DEFAULT_PROFILE: CompanyProfile = {
   nis: '',
   logoDataUrl: null,
   defaultBrand: '',
-  showroomPrefixEnabled: false,
 };
 
 export const useCompanyStore = defineStore('company', () => {

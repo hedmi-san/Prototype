@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useCompanyStore } from '../../stores/company.store';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import type { CompanyProfileUpdatePayload } from '../../services/company.service';
 import AppButton from '../../components/common/AppButton.vue';
 import AppInput from '../../components/common/AppInput.vue';
@@ -11,7 +10,6 @@ const MAX_LOGO_BYTES = 512 * 1024;
 const ALLOWED_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
 
 const companyStore = useCompanyStore();
-const warehouseStore = useWarehouseStore();
 
 const form = ref<CompanyProfileUpdatePayload>({
   shortName: '',
@@ -29,7 +27,6 @@ const form = ref<CompanyProfileUpdatePayload>({
   nis: '',
   logoDataUrl: null,
   defaultBrand: '',
-  showroomPrefixEnabled: false,
 });
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -37,10 +34,6 @@ const loadingPage = ref(true);
 const errorMsg = ref('');
 const logoError = ref('');
 const successMsg = ref('');
-
-const activeWarehouseCount = computed(() => warehouseStore.activeWarehouses.length);
-const hasMultipleWarehouses = computed(() => activeWarehouseCount.value > 1);
-const sampleWarehouse = computed(() => warehouseStore.activeWarehouses[0] || warehouseStore.warehouses[0] || null);
 
 const previewShortName = computed(() => form.value.shortName.trim() || 'Mon Entreprise');
 const previewLegalName = computed(() => form.value.legalName.trim() || previewShortName.value);
@@ -58,21 +51,8 @@ const previewInitials = computed(() => {
   return 'ME';
 });
 
-const previewBonSubheading = computed(() => {
-  if (form.value.showroomPrefixEnabled && hasMultipleWarehouses.value) {
-    const whName = (sampleWarehouse.value?.name || 'DÉPÔT PRINCIPAL').toUpperCase();
-    return whName.includes('SHOWROOM') ? whName : `SHOWROOM ${whName}`;
-  }
-  return form.value.address.trim();
-});
-
-const previewBonPhone = computed(() => {
-  if (form.value.showroomPrefixEnabled && hasMultipleWarehouses.value) {
-    const whPhone = (sampleWarehouse.value?.phone || sampleWarehouse.value?.contactNumber || '').trim();
-    if (whPhone) return whPhone;
-  }
-  return form.value.phone.trim();
-});
+const previewBonSubheading = computed(() => form.value.address.trim());
+const previewBonPhone = computed(() => form.value.phone.trim());
 
 const previewFiscalItems = computed(() => {
   const items: { label: string; value: string }[] = [];
@@ -101,17 +81,13 @@ function syncFormFromStore() {
     nis: p.nis || '',
     logoDataUrl: p.logoDataUrl ?? null,
     defaultBrand: p.defaultBrand || '',
-    showroomPrefixEnabled: Boolean(p.showroomPrefixEnabled),
   };
 }
 
 onMounted(async () => {
   loadingPage.value = true;
   try {
-    await Promise.all([
-      companyStore.fetchCompanyProfile(true),
-      warehouseStore.warehouses.length === 0 ? warehouseStore.fetchWarehouses() : Promise.resolve(),
-    ]);
+    await companyStore.fetchCompanyProfile(true);
     syncFormFromStore();
   } finally {
     loadingPage.value = false;
@@ -301,7 +277,7 @@ async function handleSubmit() {
             <AppInput
               v-model="form.tagline"
               label="Slogan page de connexion"
-              placeholder="Ex: Gestion Commerciale Multi-Entrepôts"
+              placeholder="Ex: Gestion Commerciale & Stock"
             />
           </div>
         </section>
@@ -388,24 +364,6 @@ async function handleSubmit() {
             hint="Pré-remplit le champ Marque lors de la création ou l'import Excel d'un produit sans marque."
           />
 
-          <div class="toggle-box">
-            <label class="toggle-row">
-              <input
-                v-model="form.showroomPrefixEnabled"
-                type="checkbox"
-                class="toggle-checkbox"
-              />
-              <div class="toggle-copy">
-                <span class="toggle-title">Préfixer automatiquement « SHOWROOM » par dépôt sur les Bons de Caisse</span>
-                <span class="text-caption">
-                  Actif uniquement lorsque plusieurs entrepôts actifs existent ({{ activeWarehouseCount }} actuellement).
-                  En mode multi-entrepôts activé, le Bon de Caisse affiche « SHOWROOM &lt;Dépôt&gt; » et le téléphone du dépôt.
-                  La Facture Fiscale utilise toujours l'adresse et le téléphone du siège social.
-                </span>
-              </div>
-            </label>
-          </div>
-
           <div class="form-footer-actions">
             <AppButton
               type="submit"
@@ -461,13 +419,9 @@ async function handleSubmit() {
             </div>
           </div>
 
-          <!-- Preview 3: Bon de Caisse Header -->
           <div class="preview-block">
             <div class="preview-label">
               En-tête Bon de Caisse
-              <span class="preview-mode-pill">
-                {{ form.showroomPrefixEnabled && hasMultipleWarehouses ? 'Mode Showroom' : 'Mode Siège' }}
-              </span>
             </div>
             <div class="doc-mini-sheet">
               <div class="doc-mini-title">{{ previewLegalName }}</div>

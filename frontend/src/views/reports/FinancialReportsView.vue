@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
-import { useAuthStore } from '../../stores/auth.store';
+import { ref, computed, onMounted } from 'vue';
 import { useCompanyStore } from '../../stores/company.store';
 import { reportService } from '../../services/admin-reports.service';
 import type { FinancialReport } from '../../types';
@@ -11,9 +10,8 @@ import AppButton from '../../components/common/AppButton.vue';
 import AppSkeleton from '../../components/common/AppSkeleton.vue';
 import AppPeriodNavigator from '../../components/common/AppPeriodNavigator.vue';
 
-const authStore = useAuthStore();
 const companyStore = useCompanyStore();
-const period = ref(new Date().toISOString().slice(0, 7)); // YYYY-MM fallback
+const period = ref(new Date().toISOString().slice(0, 7));
 const activeRange = ref<ComputedPeriodRange | null>(null);
 const report = ref<FinancialReport | null>(null);
 const loading = ref(true);
@@ -29,14 +27,6 @@ onMounted(async () => {
   }
 });
 
-// Watch warehouse changes to refresh automatically
-watch(
-  () => authStore.activeWarehouseId,
-  async () => {
-    await fetchReport();
-  }
-);
-
 async function onPeriodChange(range: ComputedPeriodRange) {
   activeRange.value = range;
   period.value = range.startDate.slice(0, 7);
@@ -51,10 +41,7 @@ async function fetchReport() {
     const rangeParams = activeRange.value
       ? { startDate: activeRange.value.startDate, endDate: activeRange.value.endDate }
       : { period: period.value };
-    const data = await reportService.getFinancialReport(
-      authStore.activeWarehouseId || undefined,
-      rangeParams
-    );
+    const data = await reportService.getFinancialReport(rangeParams);
     if (requestId === fetchSequence) {
       report.value = data;
     }
@@ -99,16 +86,14 @@ function handlePrint() {
 
 <template>
   <div class="financial-view">
-    <!-- Printable Document Header (visible exclusively in print) -->
     <header class="print-header">
       <div class="print-header-top">
         <div>
           <div class="print-company-name">{{ companyStore.legalName }}</div>
           <h1 class="print-doc-title">Compte de Résultat Financier (P&L)</h1>
-          <p class="print-doc-subtitle">Revenus consolidés, coût des marchandises vendues, charges d'exploitation et marge nette</p>
+          <p class="print-doc-subtitle">Revenus, coût des marchandises vendues, charges d'exploitation et marge nette</p>
         </div>
         <div class="print-meta-box">
-          <div><span class="meta-label">Périmètre Entrepôt :</span> <strong>{{ report?.warehouseName || 'Tous les entrepôts' }}</strong></div>
           <div><span class="meta-label">Période :</span> <strong>{{ activeRange?.label || report?.period || period }}</strong></div>
           <div><span class="meta-label">Date d'édition :</span> <strong>{{ printTimestamp }}</strong></div>
         </div>
@@ -119,7 +104,7 @@ function handlePrint() {
     <div class="page-header">
       <div>
         <h1 class="page-title">Compte de Résultat Financier (P&L)</h1>
-        <p class="text-muted">Revenus consolidés, coût des marchandises vendues, charges d'exploitation et marge nette</p>
+        <p class="text-muted">Revenus, coût des marchandises vendues, charges d'exploitation et marge nette</p>
       </div>
       <div class="header-actions">
         <AppButton variant="secondary" @click="handleExportCsv">
@@ -141,19 +126,16 @@ function handlePrint() {
       </div>
     </div>
 
-    <!-- Reusable Period Navigator -->
     <AppPeriodNavigator
       initial-granularity="month"
       @change="onPeriodChange"
     />
 
-    <!-- Income Statement Document Card -->
     <div class="card statement-card">
       <div class="statement-header">
         <div>
           <h2>{{ companyStore.shortName }}</h2>
           <p class="text-caption text-muted">Compte de Résultat pour la période : {{ activeRange?.label || report?.period }}</p>
-          <p class="text-caption text-muted">Entité Entrepôt : {{ report?.warehouseName }}</p>
         </div>
         <div class="net-profit-badge" :class="(report?.netProfit || 0) >= 0 ? 'bg-success-subtle' : 'bg-danger-subtle'">
           <span class="text-caption">RÉSULTAT NET D'EXPLOITATION</span>
@@ -172,7 +154,6 @@ function handlePrint() {
       </div>
 
       <div v-else class="statement-body">
-        <!-- 1. Revenue -->
         <div class="section-row header-row">
           <span>1. REVENUS D'EXPLOITATION</span>
           <span></span>
@@ -186,7 +167,6 @@ function handlePrint() {
           <span class="font-mono font-bold">{{ formatCurrency(report?.totalRevenue) }}</span>
         </div>
 
-        <!-- 2. Cost of Goods Sold -->
         <div class="section-row header-row mt-3">
           <span>2. COÛT DES MARCHANDISES VENDUES (COGS)</span>
           <span></span>
@@ -202,7 +182,6 @@ function handlePrint() {
           </strong>
         </div>
 
-        <!-- 3. Operating Expenses -->
         <div class="section-row header-row mt-3">
           <span>3. CHARGES & DÉPENSES D'EXPLOITATION</span>
           <span></span>
@@ -220,7 +199,6 @@ function handlePrint() {
           <span class="font-mono text-muted">({{ formatCurrency(report?.totalExpenses) }})</span>
         </div>
 
-        <!-- 4. Payroll & Staff Salaries -->
         <div class="section-row header-row mt-3">
           <span>4. RÉMUNÉRATION & CHARGES DU PERSONNEL</span>
           <span></span>
@@ -234,7 +212,6 @@ function handlePrint() {
           <span class="font-mono text-muted">({{ formatCurrency(report?.totalSalaries) }})</span>
         </div>
 
-        <!-- 5. Net Profit Result -->
         <div class="line-row final-total-row mt-4">
           <span class="text-h3 font-bold">BÉNÉFICE / (PERTE) NETTE</span>
           <span :class="['font-mono', 'text-h2', 'font-bold', (report?.netProfit || 0) >= 0 ? 'text-success' : 'text-danger']">
@@ -253,7 +230,6 @@ function handlePrint() {
   gap: 20px;
 }
 
-/* Print header hidden in standard screen view */
 .print-header {
   display: none;
 }
@@ -268,27 +244,6 @@ function handlePrint() {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.period-picker {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.period-label {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.period-input {
-  height: 38px;
-  padding: 6px 10px;
-  font-size: 13px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-bg);
-  outline: none;
 }
 
 .statement-card {
@@ -389,9 +344,6 @@ function handlePrint() {
 .mt-3 { margin-top: 16px; }
 .mt-4 { margin-top: 24px; }
 
-/* ==========================================================
-   PRINT MEDIA STYLES - A4 PORTRAIT FINANCIAL STATEMENT
-   ========================================================== */
 @media print {
   .financial-view {
     display: block !important;

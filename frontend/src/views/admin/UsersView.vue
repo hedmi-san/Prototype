@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
 import { adminService } from '../../services/admin-reports.service';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import { useAuthStore } from '../../stores/auth.store';
 import type { User, RoleType } from '../../types';
 import { formatRole } from '../../utils/formatters';
@@ -11,7 +10,6 @@ import AppBadge from '../../components/common/AppBadge.vue';
 import AppModal from '../../components/common/AppModal.vue';
 import AppInput from '../../components/common/AppInput.vue';
 
-const warehouseStore = useWarehouseStore();
 const authStore = useAuthStore();
 
 const users = ref<User[]>([]);
@@ -25,7 +23,6 @@ const createForm = ref({
   password: '',
   fullName: '',
   roleName: 'MANAGER' as RoleType,
-  warehouseId: null as number | null,
 });
 const createSaving = ref(false);
 const createErrorMessage = ref('');
@@ -37,7 +34,6 @@ const editForm = ref({
   username: '',
   fullName: '',
   roleName: 'MANAGER' as RoleType,
-  warehouseId: null as number | null,
   active: true,
   password: '',
 });
@@ -52,9 +48,6 @@ const deleteErrorMessage = ref('');
 
 onMounted(async () => {
   await fetchUsers();
-  if (warehouseStore.warehouses.length === 0) {
-    await warehouseStore.fetchWarehouses();
-  }
 });
 
 async function fetchUsers() {
@@ -75,14 +68,12 @@ function showSuccess(msg: string) {
   }, 4000);
 }
 
-// CREATE HANDLERS
 function openCreateModal() {
   createForm.value = {
     username: '',
     password: '',
     fullName: '',
     roleName: 'MANAGER',
-    warehouseId: warehouseStore.activeWarehouses[0]?.id || null,
   };
   createErrorMessage.value = '';
   showCreateModal.value = true;
@@ -97,7 +88,6 @@ async function handleCreateSave() {
       password: createForm.value.password,
       fullName: createForm.value.fullName,
       roleName: createForm.value.roleName,
-      warehouseId: createForm.value.roleName === 'ADMIN' ? null : createForm.value.warehouseId,
     });
     showCreateModal.value = false;
     showSuccess(`Compte utilisateur "${createForm.value.username}" créé avec succès.`);
@@ -109,14 +99,12 @@ async function handleCreateSave() {
   }
 }
 
-// EDIT HANDLERS
 function openEditModal(u: User) {
   editForm.value = {
     id: u.id,
     username: u.username,
     fullName: u.fullName,
     roleName: (u.role || (u as any).roleName || 'MANAGER') as RoleType,
-    warehouseId: u.warehouseId,
     active: u.active,
     password: '',
   };
@@ -135,7 +123,6 @@ async function handleEditSave() {
     await adminService.updateUser(editForm.value.id, {
       fullName: editForm.value.fullName,
       roleName: editForm.value.roleName,
-      warehouseId: editForm.value.roleName === 'ADMIN' ? null : editForm.value.warehouseId,
       active: editForm.value.active,
       password: editForm.value.password ? editForm.value.password : undefined,
     });
@@ -149,7 +136,6 @@ async function handleEditSave() {
   }
 }
 
-// DELETE HANDLERS
 function openDeleteModal(u: User) {
   userToDelete.value = u;
   deleteErrorMessage.value = '';
@@ -198,7 +184,7 @@ async function handleQuickDeactivate() {
     <div class="page-header">
       <div>
         <h1 class="page-title">Comptes Utilisateurs & Rôles</h1>
-        <p class="text-muted">Gestion des opérateurs, affectation des entrepôts et configuration des droits d'accès</p>
+        <p class="text-muted">Gestion des opérateurs du magasin et configuration des droits d'accès</p>
       </div>
       <div class="header-actions">
         <AppButton variant="primary" @click="openCreateModal">
@@ -211,7 +197,6 @@ async function handleQuickDeactivate() {
       </div>
     </div>
 
-    <!-- Feedback Banner -->
     <div v-if="successMessage" class="feedback-banner success-banner">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
@@ -220,13 +205,11 @@ async function handleQuickDeactivate() {
       <span>{{ successMessage }}</span>
     </div>
 
-    <!-- Table -->
-    <AppTable :loading="loading" :empty="!users.length" empty-text="Aucun utilisateur trouvé" :columns-count="6">
+    <AppTable :loading="loading" :empty="!users.length" empty-text="Aucun utilisateur trouvé" :columns-count="5">
       <template #header>
         <th>Nom d'Utilisateur</th>
         <th>Nom Complet</th>
         <th>Rôle</th>
-        <th>Entrepôt Assigné</th>
         <th>Statut</th>
         <th style="text-align: right;">Actions</th>
       </template>
@@ -244,7 +227,6 @@ async function handleQuickDeactivate() {
               {{ formatRole(u.role) }}
             </AppBadge>
           </td>
-          <td>{{ u.warehouseName || 'Global (Tous les entrepôts)' }}</td>
           <td>
             <AppBadge :variant="u.active ? 'success' : 'danger'" size="sm">
               {{ u.active ? 'ACTIF' : 'INACTIF' }}
@@ -297,7 +279,7 @@ async function handleQuickDeactivate() {
         <AppInput
           v-model="createForm.username"
           label="Nom d'Utilisateur"
-          placeholder="ex. responsable_setif"
+          placeholder="ex. gerant_magasin"
           required
         />
 
@@ -319,19 +301,9 @@ async function handleQuickDeactivate() {
         <div class="app-input-group">
           <label class="input-label">Rôle</label>
           <select v-model="createForm.roleName" class="app-select" required>
-            <option value="ADMIN">ADMIN (Administrateur système global)</option>
-            <option value="SUPER_MANAGER">SUPER_MANAGER (Superviseur multi-entrepôts)</option>
-            <option value="MANAGER">MANAGER (Responsable local d'entrepôt)</option>
-            <option value="ACCOUNTANT">ACCOUNTANT (Comptable local & facturation)</option>
-          </select>
-        </div>
-
-        <div v-if="createForm.roleName !== 'ADMIN'" class="app-input-group">
-          <label class="input-label">Entrepôt Assigné</label>
-          <select v-model.number="createForm.warehouseId" class="app-select" required>
-            <option v-for="w in warehouseStore.activeWarehouses" :key="w.id" :value="w.id">
-              {{ w.name }} ({{ w.code }})
-            </option>
+            <option value="ADMIN">ADMIN (Administrateur système)</option>
+            <option value="MANAGER">MANAGER (Gérant du magasin)</option>
+            <option value="ACCOUNTANT">ACCOUNTANT (Comptable & facturation)</option>
           </select>
         </div>
       </form>
@@ -376,21 +348,11 @@ async function handleQuickDeactivate() {
             :disabled="isEditingSelf"
             required
           >
-            <option value="ADMIN">ADMIN (Administrateur système global)</option>
-            <option value="SUPER_MANAGER">SUPER_MANAGER (Superviseur multi-entrepôts)</option>
-            <option value="MANAGER">MANAGER (Responsable local d'entrepôt)</option>
-            <option value="ACCOUNTANT">ACCOUNTANT (Comptable local & facturation)</option>
+            <option value="ADMIN">ADMIN (Administrateur système)</option>
+            <option value="MANAGER">MANAGER (Gérant du magasin)</option>
+            <option value="ACCOUNTANT">ACCOUNTANT (Comptable & facturation)</option>
           </select>
           <span v-if="isEditingSelf" class="field-hint">Vous ne pouvez pas modifier votre propre rôle administrateur.</span>
-        </div>
-
-        <div v-if="editForm.roleName !== 'ADMIN'" class="app-input-group">
-          <label class="input-label">Entrepôt Assigné</label>
-          <select v-model.number="editForm.warehouseId" class="app-select" required>
-            <option v-for="w in warehouseStore.allWarehousesFormatted" :key="w.id" :value="w.id">
-              {{ w.label }} ({{ w.code }})
-            </option>
-          </select>
         </div>
 
         <div class="app-input-group">
@@ -447,7 +409,7 @@ async function handleQuickDeactivate() {
             <line x1="12" y1="8" x2="12.01" y2="8" />
           </svg>
           <div>
-            <strong>Règle de sécurité :</strong> Si cet utilisateur a enregistré des opérations historiques (ventes, demandes de transfert), la suppression définitive est bloquée pour préserver la traçabilité. Vous devez alors désactiver le compte.
+            <strong>Règle de sécurité :</strong> Si cet utilisateur a enregistré des ventes historiques, la suppression définitive est bloquée pour préserver la traçabilité. Vous devez alors désactiver le compte.
           </div>
         </div>
       </div>

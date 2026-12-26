@@ -56,7 +56,7 @@ function quickLogin(user: string, pass: string) {
       <AppInput
         v-model="username"
         label="Nom d'utilisateur"
-        placeholder="ex. admin ou manager_algiers"
+        placeholder="ex. admin ou manager"
         required
       />
 

@@ -1,15 +1,11 @@
 import type {
   RoleType,
   SaleStatus,
-  TransferStatus,
   ExpenseCategory,
   SalaryStatus,
   StockMovementType,
 } from '../types';
 
-/**
- * Format a numeric amount as currency (French locale: space for thousands, comma for decimals)
- */
 export function formatCurrency(amount: number | null | undefined, currency: string = 'DA'): string {
   if (amount === null || amount === undefined || isNaN(amount)) {
     return `0,00 ${currency}`;
@@ -21,9 +17,6 @@ export function formatCurrency(amount: number | null | undefined, currency: stri
   return `${formatted} ${currency}`;
 }
 
-/**
- * Format a number with French thousand separators
- */
 export function formatNumber(value: number | null | undefined, decimals: number = 0): string {
   if (value === null || value === undefined || isNaN(value)) {
     return '0';
@@ -34,9 +27,6 @@ export function formatNumber(value: number | null | undefined, decimals: number 
   }).format(value);
 }
 
-/**
- * Format an ISO date string or Date into French short date (DD/MM/YYYY)
- */
 export function formatDate(dateInput: string | Date | null | undefined): string {
   if (!dateInput) return '-';
   const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
@@ -48,9 +38,6 @@ export function formatDate(dateInput: string | Date | null | undefined): string 
   }).format(date);
 }
 
-/**
- * Format an ISO date string or Date into French date and time (DD/MM/YYYY HH:mm:ss)
- */
 export function formatDateTime(dateInput: string | Date | null | undefined, includeSeconds: boolean = true): string {
   if (!dateInput) return '-';
   const date = typeof dateInput === 'string'
@@ -67,9 +54,6 @@ export function formatDateTime(dateInput: string | Date | null | undefined, incl
   }).format(date);
 }
 
-/**
- * Format an ISO date into a French long date string (e.g. 17 août 2026)
- */
 export function formatLongDate(dateInput: string | Date | null | undefined): string {
   if (!dateInput) return '-';
   const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
@@ -81,17 +65,12 @@ export function formatLongDate(dateInput: string | Date | null | undefined): str
   }).format(date);
 }
 
-/**
- * Map RoleType to localized French label
- */
 export function formatRole(role: RoleType | string | null | undefined): string {
   switch (role) {
     case 'ADMIN':
       return 'Administrateur';
-    case 'SUPER_MANAGER':
-      return 'Super Gestionnaire';
     case 'MANAGER':
-      return 'Responsable d\'entrepôt';
+      return 'Gérant';
     case 'ACCOUNTANT':
       return 'Comptable';
     default:
@@ -99,47 +78,17 @@ export function formatRole(role: RoleType | string | null | undefined): string {
   }
 }
 
-/**
- * Map SaleStatus to localized French label
- */
 export function formatSaleStatus(status: SaleStatus | string | null | undefined): string {
   switch (status) {
     case 'COMPLETED':
       return 'Terminée';
     case 'CANCELLED':
       return 'Annulée';
-    case 'PARTIALLY_CANCELLED':
-      return 'Partiellement annulée';
-    case 'PENDING_PICKUP':
-      return 'En attente de retrait';
     default:
       return status || '-';
   }
 }
 
-/**
- * Map TransferStatus to localized French label
- */
-export function formatTransferStatus(status: TransferStatus | string | null | undefined): string {
-  switch (status) {
-    case 'REQUESTED':
-      return 'Demandé';
-    case 'APPROVED':
-      return 'Approuvé';
-    case 'CONFIRMED':
-      return 'Confirmé (Reçu)';
-    case 'DECLINED':
-      return 'Refusé';
-    case 'CANCELLED':
-      return 'Annulé';
-    default:
-      return status || '-';
-  }
-}
-
-/**
- * Map ExpenseCategory to localized French label
- */
 export function formatExpenseCategory(cat: ExpenseCategory | string | null | undefined): string {
   switch (cat) {
     case 'ELECTRICITY':
@@ -159,9 +108,6 @@ export function formatExpenseCategory(cat: ExpenseCategory | string | null | und
   }
 }
 
-/**
- * Map SalaryStatus to localized French label
- */
 export function formatSalaryStatus(status: SalaryStatus | string | null | undefined): string {
   switch (status) {
     case 'PAID':
@@ -173,9 +119,6 @@ export function formatSalaryStatus(status: SalaryStatus | string | null | undefi
   }
 }
 
-/**
- * Map StockMovementType to localized French label
- */
 export function formatMovementType(type: StockMovementType | string | null | undefined): string {
   switch (type) {
     case 'INITIAL_STOCK':
@@ -186,10 +129,6 @@ export function formatMovementType(type: StockMovementType | string | null | und
       return 'Modif. Vente';
     case 'SALE_CANCEL':
       return 'Annulation Vente';
-    case 'TRANSFER_IN':
-      return 'Transfert entrant';
-    case 'TRANSFER_OUT':
-      return 'Transfert sortant';
     case 'ADJUSTMENT':
       return 'Ajustement inventaire';
     default:
@@ -197,9 +136,6 @@ export function formatMovementType(type: StockMovementType | string | null | und
   }
 }
 
-/**
- * Map Audit Log actions and entity types to French
- */
 export function formatAuditAction(action: string | null | undefined): string {
   if (!action) return '-';
   switch (action.toUpperCase()) {
@@ -233,8 +169,6 @@ export function formatEntityType(entity: string | null | undefined): string {
       return 'Stock';
     case 'SALE':
       return 'Vente';
-    case 'TRANSFER':
-      return 'Transfert';
     case 'EXPENSE':
       return 'Dépense';
     case 'SALARY':
@@ -243,16 +177,15 @@ export function formatEntityType(entity: string | null | undefined): string {
       return 'Employé';
     case 'USER':
       return 'Utilisateur';
-    case 'WAREHOUSE':
-      return 'Entrepôt';
+    case 'CLIENT':
+      return 'Client';
+    case 'FACTURE':
+      return 'Facture';
     default:
       return entity;
   }
 }
 
-/**
- * Format numeric amount for trade invoices (e.g. 11 640.00 or 970.00)
- */
 export function formatInvoiceAmount(amount: number | null | undefined): string {
   if (amount === null || amount === undefined || isNaN(amount)) {
     return '0.00';
@@ -262,9 +195,6 @@ export function formatInvoiceAmount(amount: number | null | undefined): string {
   return `${integerWithSpaces}.${parts[1]}`;
 }
 
-/**
- * Format invoice date (DD/MM/YYYY)
- */
 export function formatInvoiceDate(dateInput: string | Date | null | undefined): string {
   if (!dateInput) return '-';
   const date = typeof dateInput === 'string'
@@ -277,9 +207,6 @@ export function formatInvoiceDate(dateInput: string | Date | null | undefined): 
   return `${day}/${month}/${year}`;
 }
 
-/**
- * Format print timestamp (DD/MM/YYYY à H:mm:ss)
- */
 export function formatInvoicePrintTimestamp(dateInput?: string | Date | null): string {
   const date = dateInput
     ? (typeof dateInput === 'string'
@@ -298,14 +225,10 @@ export function formatInvoicePrintTimestamp(dateInput?: string | Date | null): s
   return `${day}/${month}/${year} à ${hours}:${minutes}:${seconds}`;
 }
 
-/**
- * Extract clean sequential document number (e.g. 2761 from INV-002761 or 2761)
- */
 export function extractInvoiceSequence(invoiceNumber?: string | null, saleId?: number | null): string {
   if (invoiceNumber) {
     const digitsOnly = invoiceNumber.replace(/\D/g, '');
     if (digitsOnly.length > 0) {
-      // Return un-padded or trimmed sequence number if it looks like a sequence
       const num = parseInt(digitsOnly.slice(-6), 10);
       if (!isNaN(num) && num > 0) {
         return String(num);
@@ -317,9 +240,6 @@ export function extractInvoiceSequence(invoiceNumber?: string | null, saleId?: n
   return saleId ? String(saleId) : '1';
 }
 
-/**
- * Convert an amount in Dinars to French words (e.g. 20000 -> "Vingt mille dinars algériens")
- */
 export function amountInFrenchWords(amount: number): string {
   if (isNaN(amount) || amount === null || amount === undefined) {
     return 'Zéro dinar algérien';
@@ -408,5 +328,3 @@ export function amountInFrenchWords(amount: number): string {
 
   return `${capitalized} ${dinarStr}`;
 }
-
-

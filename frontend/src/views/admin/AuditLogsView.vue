@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue';
-import { useAuthStore } from '../../stores/auth.store';
+import { ref, onMounted } from 'vue';
 import { auditService } from '../../services/admin-reports.service';
 import type { AuditLog } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
@@ -10,12 +9,10 @@ import AppBadge from '../../components/common/AppBadge.vue';
 import AppPeriodNavigator from '../../components/common/AppPeriodNavigator.vue';
 import AppPagination from '../../components/common/AppPagination.vue';
 
-const authStore = useAuthStore();
 const logs = ref<AuditLog[]>([]);
 const loading = ref(true);
 const searchQuery = ref('');
 
-// Period & Pagination state
 const activeRange = ref<ComputedPeriodRange | null>(null);
 const page = ref(1);
 const limit = ref(25);
@@ -26,12 +23,6 @@ onMounted(async () => {
   if (!activeRange.value) {
     await fetchLogs();
   }
-});
-
-// Watch warehouse changes to refresh
-watch(() => authStore.activeWarehouseId, async () => {
-  page.value = 1;
-  await fetchLogs();
 });
 
 let searchTimeout: any = null;
@@ -59,7 +50,6 @@ async function fetchLogs() {
   loading.value = true;
   try {
     const res = await auditService.getAuditLogs({
-      warehouseId: authStore.activeWarehouseId || undefined,
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
       search: searchQuery.value.trim() || undefined,
@@ -83,7 +73,7 @@ async function fetchLogs() {
     <div class="page-header">
       <div>
         <h1 class="page-title">Journal d'Audit Système</h1>
-        <p class="text-muted">Piste d'audit médico-légale immuable de toutes les transactions, modifications de prix et annulations</p>
+        <p class="text-muted">Piste d'audit immuable de toutes les transactions, modifications de prix et annulations</p>
       </div>
       <div class="header-actions">
         <button class="refresh-btn" @click="fetchLogs">
@@ -96,13 +86,11 @@ async function fetchLogs() {
       </div>
     </div>
 
-    <!-- Reusable Period Navigator -->
     <AppPeriodNavigator
       initial-granularity="month"
       @change="onPeriodChange"
     />
 
-    <!-- Search Box -->
     <div class="filter-bar">
       <div class="search-box">
         <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -112,7 +100,7 @@ async function fetchLogs() {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Rechercher dans l'audit par utilisateur, action, entité, entrepôt..."
+          placeholder="Rechercher dans l'audit par utilisateur, action, entité..."
           class="search-input"
           @input="onSearchInput"
         />
@@ -122,14 +110,12 @@ async function fetchLogs() {
       </div>
     </div>
 
-    <!-- Table -->
-    <AppTable :loading="loading" :empty="!logs.length" empty-text="Aucun événement d'audit trouvé pour cette période" :columns-count="6">
+    <AppTable :loading="loading" :empty="!logs.length" empty-text="Aucun événement d'audit trouvé pour cette période" :columns-count="5">
       <template #header>
         <th>Horodatage</th>
         <th>Utilisateur</th>
         <th>Action</th>
         <th>Entité</th>
-        <th>Entrepôt</th>
         <th>Description & Détails de l'Audit</th>
       </template>
       <template #body>
@@ -145,7 +131,6 @@ async function fetchLogs() {
           <td>
             <span class="font-mono">{{ formatEntityType(log.entityType) }} #{{ log.entityId }}</span>
           </td>
-          <td>{{ log.warehouseName || 'Global' }}</td>
           <td>
             <div class="description-cell">
               <span>{{ log.description }}</span>
@@ -159,7 +144,6 @@ async function fetchLogs() {
       </template>
     </AppTable>
 
-    <!-- Pagination -->
     <AppPagination
       v-model:page="page"
       v-model:limit="limit"

@@ -10,7 +10,7 @@ async function startServer() {
         await initDatabase();
         app.listen(PORT, '0.0.0.0', () => {
             console.log(`=======================================================`);
-            console.log(` Multi-Warehouse Node.js API Server (PostgreSQL) running on port ${PORT}`);
+            console.log(` Store Management Node.js API Server (PostgreSQL) running on port ${PORT}`);
             console.log(` Health check: /actuator/health`);
             console.log(`=======================================================`);
         });

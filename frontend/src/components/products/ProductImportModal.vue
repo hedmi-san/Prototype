@@ -1,11 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
-import { useAuthStore } from '../../stores/auth.store';
-import { useWarehouseStore } from '../../stores/warehouse.store';
+import { ref, computed, watch } from 'vue';
 import { useCompanyStore } from '../../stores/company.store';
 import AppModal from '../common/AppModal.vue';
 import AppButton from '../common/AppButton.vue';
-import AppBadge from '../common/AppBadge.vue';
 import {
   parseStockExcel,
   executeChunkedImport,
@@ -16,23 +13,17 @@ import { formatCurrency, formatNumber } from '../../utils/formatters';
 
 interface Props {
   modelValue: boolean;
-  initialWarehouseId?: number;
 }
 
-const props = withDefaults(defineProps<Props>(), {
-  initialWarehouseId: 0,
-});
+const props = defineProps<Props>();
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void;
   (e: 'success', result: ImportExecutionResult): void;
 }>();
 
-const authStore = useAuthStore();
-const warehouseStore = useWarehouseStore();
 const companyStore = useCompanyStore();
 
-const selectedWarehouseId = ref<number>(0);
 const isParsing = ref(false);
 const isImporting = ref(false);
 const parseError = ref('');
@@ -41,7 +32,6 @@ const fileInputRef = ref<HTMLInputElement | null>(null);
 const isDragOver = ref(false);
 const showAllWarnings = ref(false);
 
-// Progress tracking
 const progress = ref({
   currentBatch: 0,
   totalBatches: 0,
@@ -49,33 +39,14 @@ const progress = ref({
   processedCount: 0,
 });
 
-// Completion state
 const executionResult = ref<ImportExecutionResult | null>(null);
-
-const activeWarehouses = computed(() =>
-  warehouseStore.warehouses.filter((w) => w.active)
-);
-
-const effectiveWarehouseId = computed(() => {
-  if (authStore.isManager && authStore.user?.warehouseId) {
-    return authStore.user.warehouseId;
-  }
-  return selectedWarehouseId.value;
-});
-
-const targetWarehouseName = computed(() => {
-  const wid = effectiveWarehouseId.value;
-  const found = warehouseStore.warehouses.find((w) => w.id === wid);
-  return found ? found.name : 'Dépôt non sélectionné';
-});
 
 const canImport = computed(() => {
   return (
     !isParsing.value &&
     !isImporting.value &&
     parseResult.value !== null &&
-    parseResult.value.validItems.length > 0 &&
-    effectiveWarehouseId.value > 0
+    parseResult.value.validItems.length > 0
   );
 });
 
@@ -84,27 +55,9 @@ watch(
   (newVal) => {
     if (newVal) {
       resetState();
-      initWarehouseSelection();
     }
   }
 );
-
-onMounted(async () => {
-  if (warehouseStore.warehouses.length === 0) {
-    await warehouseStore.fetchWarehouses();
-  }
-  initWarehouseSelection();
-});
-
-function initWarehouseSelection() {
-  if (authStore.isManager && authStore.user?.warehouseId) {
-    selectedWarehouseId.value = authStore.user.warehouseId;
-  } else if (props.initialWarehouseId && props.initialWarehouseId > 0) {
-    selectedWarehouseId.value = props.initialWarehouseId;
-  } else if (activeWarehouses.value.length > 0) {
-    selectedWarehouseId.value = activeWarehouses.value[0].id;
-  }
-}
 
 function resetState() {
   parseResult.value = null;
@@ -170,18 +123,11 @@ async function processFile(file: File) {
 async function startImport() {
   if (!canImport.value || !parseResult.value) return;
 
-  const targetWhId = effectiveWarehouseId.value;
-  if (!targetWhId) {
-    parseError.value = 'Veuillez sélectionner un dépôt de destination.';
-    return;
-  }
-
   isImporting.value = true;
   parseError.value = '';
 
   try {
     const result = await executeChunkedImport(
-      targetWhId,
       parseResult.value.validItems,
       1000,
       (prog) => {
@@ -212,38 +158,12 @@ function closeModal() {
     @close="closeModal"
   >
     <div class="import-container">
-      <!-- 1. Destination Warehouse Selector -->
-      <div class="section warehouse-section">
-        <label class="section-label">Dépôt de destination :</label>
-        <div v-if="authStore.isAdmin" class="warehouse-select-wrap">
-          <select
-            v-model="selectedWarehouseId"
-            class="warehouse-select"
-            :disabled="isImporting || executionResult !== null"
-          >
-            <option
-              v-for="wh in activeWarehouses"
-              :key="wh.id"
-              :value="wh.id"
-            >
-              {{ wh.name }} ({{ wh.code }})
-            </option>
-          </select>
-          <span class="field-hint">Le stock physique sera alloué à ce dépôt.</span>
-        </div>
-        <div v-else class="manager-warehouse-badge">
-          <span class="wh-pin">📍</span>
-          <strong>{{ targetWarehouseName }}</strong>
-          <span class="wh-tag">Assigné à votre compte</span>
-        </div>
-      </div>
-
-      <!-- 2. Completion Screen -->
+      <!-- Completion Screen -->
       <div v-if="executionResult" class="success-screen">
         <div class="success-icon">✓</div>
         <h4 class="success-title">Importation réussie avec succès !</h4>
         <p class="success-subtitle">
-          Toutes les données ont été synchronisées vers <strong>{{ executionResult.warehouseName }}</strong>.
+          Toutes les données ont été synchronisées dans le stock du magasin.
         </p>
 
         <div class="metrics-grid">

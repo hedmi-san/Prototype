@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from "vue";
-import { useAuthStore } from "../../stores/auth.store";
+import { ref, onMounted, computed } from "vue";
 import { reportService } from "../../services/admin-reports.service";
 import type { DashboardMetrics } from "../../types";
 import type { ComputedPeriodRange } from "../../utils/periodNavigator";
@@ -16,7 +15,6 @@ import AppBadge from "../../components/common/AppBadge.vue";
 import AppTable from "../../components/common/AppTable.vue";
 import AppPeriodNavigator from "../../components/common/AppPeriodNavigator.vue";
 
-const authStore = useAuthStore();
 const metrics = ref<DashboardMetrics | null>(null);
 const loading = ref(true);
 
@@ -28,14 +26,6 @@ onMounted(async () => {
   }
 });
 
-// Watch warehouse changes to refresh automatically
-watch(
-  () => authStore.activeWarehouseId,
-  async () => {
-    await fetchMetrics();
-  },
-);
-
 async function onPeriodChange(range: ComputedPeriodRange) {
   activeRange.value = range;
   await fetchMetrics();
@@ -45,7 +35,6 @@ async function fetchMetrics() {
   loading.value = true;
   try {
     metrics.value = await reportService.getDashboardMetrics(
-      authStore.activeWarehouseId || undefined,
       undefined,
       activeRange.value?.startDate,
       activeRange.value?.endDate,
@@ -67,16 +56,11 @@ const maxTrendAmount = computed(() => {
 
 <template>
   <div class="dashboard-view">
-    <!-- Header with Warehouse Context & Main Actions -->
     <div class="page-header">
       <div>
         <h1 class="page-title">Tableau de Bord Général</h1>
         <p class="text-muted">
-          {{
-            authStore.activeWarehouseId
-              ? "Performance & Suivi des Stocks de l'Entrepôt"
-              : "Opérations Consolidées Multi-Entrepôts"
-          }}
+          Performance commerciale & Suivi des stocks du magasin
         </p>
       </div>
       <div class="header-actions">
@@ -218,20 +202,6 @@ const maxTrendAmount = computed(() => {
           >Alertes actives de réapprovisionnement</span
         >
       </div>
-
-      <!-- 5. Pending Transfers -->
-      <div class="metric-card">
-        <span class="metric-label">TRANSFERTS EN ATTENTE</span>
-        <div v-if="loading">
-          <AppSkeleton height="32px" width="80px" />
-        </div>
-        <div v-else class="metric-value font-mono">
-          {{ metrics?.pendingTransfersCount || 0 }}
-        </div>
-        <span class="metric-sub text-muted"
-          >En attente de validation logistique</span
-        >
-      </div>
     </div>
 
     <!-- Sales Evolution Trend Widget (Time Series Breakdown) -->
@@ -279,58 +249,6 @@ const maxTrendAmount = computed(() => {
       </div>
     </div>
 
-    <!-- Multi-Warehouse Comparison Table (Admin Consolidated View) -->
-    <div
-      v-if="
-        metrics?.warehouseComparisons && metrics.warehouseComparisons.length > 0
-      "
-      class="section-card"
-    >
-      <div class="section-header">
-        <div>
-          <h3>Vue d'Ensemble Multi-Entrepôts</h3>
-          <span class="text-caption"
-            >Comparaison opérationnelle des sites sur
-            {{
-              activeRange?.label || metrics?.periodLabel || "la période"
-            }}</span
-          >
-        </div>
-      </div>
-
-      <AppTable :loading="loading" :columns-count="6">
-        <template #header>
-          <th>Entrepôt</th>
-          <th>Valorisation du Stock</th>
-          <th>Articles Distincts</th>
-          <th>Ventes sur la Période</th>
-          <th>Charges / Dépenses</th>
-          <th>Masse Salariale</th>
-        </template>
-        <template #body>
-          <tr v-for="w in metrics.warehouseComparisons" :key="w.warehouseId">
-            <td>
-              <strong>{{ w.warehouseName }}</strong>
-              <span class="text-caption" style="margin-left: 6px"
-                >({{ w.warehouseCode }})</span
-              >
-            </td>
-            <td class="font-mono">{{ formatCurrency(w.stockValue) }}</td>
-            <td>{{ formatNumber(w.totalProductsCount) }} articles</td>
-            <td class="font-mono font-bold">
-              {{ formatCurrency(w.periodSales ?? w.monthlySales) }}
-            </td>
-            <td class="font-mono text-muted">
-              {{ formatCurrency(w.monthlyExpenses) }}
-            </td>
-            <td class="font-mono text-muted">
-              {{ formatCurrency(w.monthlySalaries) }}
-            </td>
-          </tr>
-        </template>
-      </AppTable>
-    </div>
-
     <!-- Dual Tables: Recent Sales & Recent Movements -->
     <div class="dual-grid">
       <!-- Recent Sales -->
@@ -350,7 +268,7 @@ const maxTrendAmount = computed(() => {
         >
           <template #header>
             <th>Facture</th>
-            <th>Entrepôt</th>
+            <th>Client</th>
             <th>Total</th>
             <th>Statut</th>
           </template>
@@ -364,7 +282,7 @@ const maxTrendAmount = computed(() => {
                   {{ formatDateTime(sale.saleDate || sale.createdAt) }}
                 </div>
               </td>
-              <td>{{ sale.warehouseName }}</td>
+              <td>{{ sale.customerName || 'Client Passager' }}</td>
               <td class="font-mono">{{ formatCurrency(sale.totalAmount) }}</td>
               <td>
                 <AppBadge

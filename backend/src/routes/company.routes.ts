@@ -12,8 +12,8 @@ async function ensureAndGetCompanyRow(): Promise<any> {
   let result = await query('SELECT * FROM company_settings WHERE id = 1');
   if (!result.rows[0]) {
     await query(`
-      INSERT INTO company_settings (id, short_name, legal_name, default_brand, showroom_prefix_enabled)
-      VALUES (1, 'Mon Entreprise', 'Mon Entreprise', '', FALSE)
+      INSERT INTO company_settings (id, short_name, legal_name, default_brand)
+      VALUES (1, 'Mon Entreprise', 'Mon Entreprise', '')
       ON CONFLICT (id) DO NOTHING
     `);
     result = await query('SELECT * FROM company_settings WHERE id = 1');
@@ -47,7 +47,6 @@ function mapCompanyProfile(row: any) {
     nis: row.nis || '',
     logoDataUrl: row.logo_data_url || null,
     defaultBrand: row.default_brand || '',
-    showroomPrefixEnabled: Boolean(row.showroom_prefix_enabled),
     updatedAt: row.updated_at,
   };
 }
@@ -64,7 +63,6 @@ function cleanString(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
-// Public branding endpoint (no auth) — returns ONLY non-sensitive UI branding
 router.get('/public', async (_req, res) => {
   try {
     const row = await ensureAndGetCompanyRow();
@@ -74,7 +72,6 @@ router.get('/public', async (_req, res) => {
   }
 });
 
-// Authenticated full company profile
 router.get('/', authenticate, async (_req: AuthRequest, res) => {
   try {
     const row = await ensureAndGetCompanyRow();
@@ -84,7 +81,6 @@ router.get('/', authenticate, async (_req: AuthRequest, res) => {
   }
 });
 
-// Admin-only update of company profile
 router.put('/', authenticate, requireRole('ADMIN'), async (req: AuthRequest, res) => {
   try {
     const body = req.body || {};
@@ -92,7 +88,7 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: AuthRequest, res
     const legalName = cleanString(body.legalName, 255);
 
     if (!shortName) {
-      return sendError(res, 'Le nom court (Nom affiché dans l\'application) est requis.', 400);
+      return sendError(res, "Le nom court (Nom affiché dans l'application) est requis.", 400);
     }
     if (!legalName) {
       return sendError(res, 'La raison sociale est requise.', 400);
@@ -110,7 +106,6 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: AuthRequest, res
     const art = cleanString(body.art, 100);
     const nis = cleanString(body.nis, 100);
     const defaultBrand = cleanString(body.defaultBrand, 100);
-    const showroomPrefixEnabled = Boolean(body.showroomPrefixEnabled);
 
     const existingRow = await ensureAndGetCompanyRow();
     const oldProfile = mapCompanyProfile(existingRow);
@@ -161,7 +156,6 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: AuthRequest, res
            nis = $13,
            logo_data_url = $14,
            default_brand = $15,
-           showroom_prefix_enabled = $16,
            updated_at = NOW()
        WHERE id = 1
        RETURNING *`,
@@ -181,7 +175,6 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: AuthRequest, res
         nis,
         logoDataUrl,
         defaultBrand,
-        showroomPrefixEnabled,
       ]
     );
 
@@ -193,7 +186,6 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: AuthRequest, res
       'COMPANY_SETTINGS',
       1,
       `Mise à jour du profil entreprise : ${updatedProfile.legalName} (${updatedProfile.shortName})`,
-      null,
       JSON.stringify(sanitizeLogoForAudit(oldProfile)),
       JSON.stringify(sanitizeLogoForAudit(updatedProfile))
     );

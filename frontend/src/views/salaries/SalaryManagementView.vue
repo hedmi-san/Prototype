@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, onMounted, computed } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
-import { useWarehouseStore } from '../../stores/warehouse.store';
 import { salaryService, employeeService } from '../../services/admin-reports.service';
 import type { SalaryRecord, Employee } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
@@ -16,7 +15,6 @@ import AppPagination from '../../components/common/AppPagination.vue';
 import ConfirmDialog from '../../components/common/ConfirmDialog.vue';
 
 const authStore = useAuthStore();
-const warehouseStore = useWarehouseStore();
 
 const salaries = ref<SalaryRecord[]>([]);
 const employees = ref<Employee[]>([]);
@@ -33,7 +31,7 @@ const totalDisbursed = ref(0);
 
 // Role authorization
 const canManage = computed(() =>
-  ['ADMIN', 'SUPER_MANAGER', 'MANAGER'].includes(authStore.user?.role || '')
+  ['ADMIN', 'MANAGER'].includes(authStore.user?.role || '')
 );
 
 // Create Disburse Modal
@@ -71,14 +69,6 @@ onMounted(async () => {
   await fetchEmployees();
 });
 
-watch(
-  () => authStore.activeWarehouseId,
-  async (newWhId) => {
-    page.value = 1;
-    await Promise.all([fetchSalaries(), fetchEmployees(newWhId || undefined)]);
-  }
-);
-
 let searchTimeout: any = null;
 function onSearchInput() {
   clearTimeout(searchTimeout);
@@ -104,7 +94,6 @@ async function fetchSalaries() {
   loading.value = true;
   try {
     const res = await salaryService.getSalaries({
-      warehouseId: authStore.activeWarehouseId || undefined,
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
       search: searchQuery.value.trim() || undefined,
@@ -124,11 +113,9 @@ async function fetchSalaries() {
   }
 }
 
-async function fetchEmployees(whId?: number) {
+async function fetchEmployees() {
   try {
-    employees.value = await employeeService.getEmployees(
-      whId !== undefined ? whId : authStore.activeWarehouseId || undefined
-    );
+    employees.value = await employeeService.getEmployees();
   } catch (err) {
     console.error('Failed to load employees', err);
   }
@@ -278,7 +265,7 @@ async function handleDelete() {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Rechercher par nom d'employé, entrepôt, période..."
+          placeholder="Rechercher par nom d'employé, période..."
           class="search-input"
           @input="onSearchInput"
         />
@@ -294,12 +281,11 @@ async function handleDelete() {
       :loading="loading"
       :empty="!salaries.length"
       empty-text="Aucun historique de salaire trouvé pour cette période"
-      :columns-count="canManage ? 9 : 8"
+      :columns-count="canManage ? 8 : 7"
     >
       <template #header>
         <th>Période</th>
         <th>Employé</th>
-        <th>Entrepôt</th>
         <th>Salaire de Base</th>
         <th>Prime 1</th>
         <th>Prime 2</th>
@@ -314,7 +300,6 @@ async function handleDelete() {
             <strong>{{ s.employeeName }}</strong>
             <span class="text-caption" style="display: block;">{{ s.employeePosition }}</span>
           </td>
-          <td>{{ s.warehouseName }}</td>
           <td class="font-mono">{{ formatCurrency(s.baseSalary) }}</td>
           <td class="font-mono text-muted">{{ formatCurrency(s.bonus1) }}</td>
           <td class="font-mono text-muted">{{ formatCurrency(s.bonus2) }}</td>
@@ -379,7 +364,7 @@ async function handleDelete() {
             @change="onEmployeeSelectChange"
           >
             <option v-for="emp in employees" :key="emp.id" :value="emp.id">
-              {{ emp.fullName }} ({{ emp.position }} - {{ emp.warehouseName }}) {{ emp.status && emp.status !== 'ACTIVE' ? `[${emp.status === 'ON_LEAVE' ? 'En congé' : emp.status === 'SUSPENDED' ? 'Suspendu' : 'Inactif'}]` : '' }}
+              {{ emp.fullName }} ({{ emp.position }}) {{ emp.status && emp.status !== 'ACTIVE' ? `[${emp.status === 'ON_LEAVE' ? 'En congé' : emp.status === 'SUSPENDED' ? 'Suspendu' : 'Inactif'}]` : '' }}
             </option>
           </select>
         </div>
@@ -450,10 +435,6 @@ async function handleDelete() {
         <div class="info-row">
           <span class="info-label">Employé :</span>
           <strong>{{ editingSalary.employeeName }}</strong>
-        </div>
-        <div class="info-row">
-          <span class="info-label">Entrepôt :</span>
-          <span>{{ editingSalary.warehouseName }}</span>
         </div>
       </div>
 

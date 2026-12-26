@@ -1,44 +1,22 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
-import { useRouter, useRoute } from 'vue-router';
+import { useRouter } from 'vue-router';
 import { useAuthStore } from '../stores/auth.store';
-import { useWarehouseStore } from '../stores/warehouse.store';
-import { useNotificationStore } from '../stores/notification.store';
 import { useCompanyStore } from '../stores/company.store';
 import { formatRole } from '../utils/formatters';
 import AppBadge from '../components/common/AppBadge.vue';
-import AppButton from '../components/common/AppButton.vue';
-import NotificationMenu from '../components/notifications/NotificationMenu.vue';
 
 const router = useRouter();
-const route = useRoute();
 const authStore = useAuthStore();
-const warehouseStore = useWarehouseStore();
-const notifStore = useNotificationStore();
 const companyStore = useCompanyStore();
 
 const isSidebarOpen = ref(true);
 
 onMounted(async () => {
-  const tasks: Promise<any>[] = [];
-  if (warehouseStore.warehouses.length === 0) {
-    tasks.push(warehouseStore.fetchWarehouses());
-  }
   if (!companyStore.loadedFull) {
-    tasks.push(companyStore.fetchCompanyProfile());
-  }
-  if (tasks.length > 0) {
-    await Promise.all(tasks);
+    await companyStore.fetchCompanyProfile();
   }
 });
-
-function handleWarehouseChange(e: Event) {
-  const target = e.target as HTMLSelectElement;
-  const val = target.value === '' ? null : Number(target.value);
-  authStore.setWarehouseContext(val);
-  // Reload current route data by reloading or re-triggering watch
-  router.go(0);
-}
 
 function handleLogout() {
   authStore.logout();
@@ -71,32 +49,6 @@ function handleLogout() {
       </div>
 
       <div class="header-right">
-        <!-- Warehouse Context Selector -->
-        <div v-if="authStore.canSwitchWarehouse" class="warehouse-switcher">
-          <label class="switcher-label">Périmètre Entrepôt :</label>
-          <select
-            class="warehouse-select"
-            :value="authStore.selectedWarehouseId || ''"
-            @change="handleWarehouseChange"
-          >
-            <option value="">Tous les entrepôts</option>
-            <option
-              v-for="w in warehouseStore.allWarehousesFormatted"
-              :key="w.id"
-              :value="w.id"
-            >
-              {{ w.label }} ({{ w.code }})
-            </option>
-          </select>
-        </div>
-        <div v-else class="warehouse-badge-scope">
-          <span class="scope-label">Entrepôt :</span>
-          <span class="scope-val">{{ authStore.user?.warehouseName || 'Assigné' }}</span>
-        </div>
-
-        <!-- Notification Center -->
-        <NotificationMenu />
-
         <!-- User Profile Pill -->
         <div class="user-pill">
           <div class="user-avatar">
@@ -160,9 +112,6 @@ function handleLogout() {
               <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" />
             </svg>
             <span>Ventes & Factures</span>
-            <span v-if="!authStore.isAdmin && notifStore.pendingPickupsCount > 0" class="sidebar-pill warning" title="Retraits clients en attente">
-              {{ notifStore.pendingPickupsCount }}
-            </span>
           </router-link>
 
           <router-link to="/clients" class="nav-item" active-class="active">
@@ -173,19 +122,6 @@ function handleLogout() {
               <path d="M16 3.13a4 4 0 0 1 0 7.75" />
             </svg>
             <span>Clients & Comptes</span>
-          </router-link>
-
-          <router-link to="/transfers" class="nav-item" active-class="active">
-            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M5 18H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.19M15 6h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3.19" />
-              <line x1="23" y1="13" x2="23" y2="11" />
-              <polyline points="11 6 7 2 3 6" />
-              <polyline points="13 18 17 22 21 18" />
-            </svg>
-            <span>Transferts Inter-Entrepôts</span>
-            <span v-if="!authStore.isAdmin && notifStore.pendingTransfersCount > 0" class="sidebar-pill info" title="Demandes de transfert en attente">
-              {{ notifStore.pendingTransfersCount }}
-            </span>
           </router-link>
 
           <div class="nav-section-title">GESTION & RH</div>
@@ -261,20 +197,6 @@ function handleLogout() {
               <span>Comptes Utilisateurs</span>
             </router-link>
 
-            <router-link to="/admin/warehouses" class="nav-item" active-class="active">
-              <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M3 21h18" />
-                <path d="M9 8h1" />
-                <path d="M9 12h1" />
-                <path d="M9 16h1" />
-                <path d="M14 8h1" />
-                <path d="M14 12h1" />
-                <path d="M14 16h1" />
-                <path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16" />
-              </svg>
-              <span>Gestion des Entrepôts</span>
-            </router-link>
-
             <router-link to="/admin/company" class="nav-item" active-class="active">
               <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" />
@@ -293,17 +215,6 @@ function handleLogout() {
 
       <!-- Main Content Stage -->
       <main class="main-content">
-        <!-- Inactive Warehouse Read-Only Notice Banner -->
-        <div v-if="authStore.isReadOnly" class="read-only-banner">
-          <div class="banner-icon">⚠️</div>
-          <div class="banner-content">
-            <div class="banner-title">Entrepôt Inactif — Mode Consultation Seule</div>
-            <div class="banner-desc">
-              L'entrepôt assigné ({{ authStore.user?.warehouseName || 'Actuel' }}) est actuellement inactif. Toutes les opérations de vente, mouvements de stock et saisies sont temporairement suspendues.
-            </div>
-          </div>
-        </div>
-
         <div class="content-container">
           <router-view />
         </div>
@@ -320,7 +231,6 @@ function handleLogout() {
   background-color: #fafafa;
 }
 
-/* Top Header */
 .top-header {
   height: 60px;
   background-color: var(--color-bg);
@@ -396,58 +306,10 @@ function handleLogout() {
   gap: 16px;
 }
 
-.warehouse-switcher {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.switcher-label {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.warehouse-select {
-  height: 32px;
-  padding: 4px 10px;
-  font-size: 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface);
-  color: var(--color-text-primary);
-  outline: none;
-}
-
-.warehouse-select:focus {
-  border-color: var(--color-primary);
-}
-
-.warehouse-badge-scope {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  background-color: var(--color-surface);
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-}
-
-.scope-label {
-  color: var(--color-text-secondary);
-}
-
-.scope-val {
-  font-weight: 600;
-  color: var(--color-primary);
-}
-
 .user-pill {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-left: 12px;
-  border-left: 1px solid var(--color-border);
 }
 
 .user-avatar {
@@ -492,7 +354,6 @@ function handleLogout() {
   color: var(--color-danger);
 }
 
-/* App Body & Sidebar */
 .app-body {
   display: flex;
   flex: 1;
@@ -558,7 +419,6 @@ function handleLogout() {
   flex-shrink: 0;
 }
 
-/* Main Content */
 .main-content {
   flex: 1;
   padding: 24px;
@@ -568,62 +428,5 @@ function handleLogout() {
 .content-container {
   max-width: var(--container-max-width);
   margin: 0 auto;
-}
-
-.read-only-banner {
-  background-color: var(--color-warning-bg, #fffbeb);
-  border: 1px solid var(--color-warning-border, #fde68a);
-  border-left: 4px solid var(--color-warning, #d97706);
-  padding: 12px 18px;
-  border-radius: var(--radius-md);
-  margin-bottom: 20px;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  box-shadow: var(--shadow-sm);
-}
-
-.read-only-banner .banner-icon {
-  font-size: 24px;
-  flex-shrink: 0;
-}
-
-.read-only-banner .banner-title {
-  font-weight: 700;
-  font-size: 13px;
-  color: var(--color-warning-dark, #92400e);
-  margin-bottom: 2px;
-}
-
-.read-only-banner .banner-desc {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.sidebar-pill {
-  margin-left: auto;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 1px 7px;
-  border-radius: 10px;
-  min-width: 18px;
-  text-align: center;
-  line-height: 16px;
-}
-
-.sidebar-pill.warning {
-  background: rgba(245, 158, 11, 0.15);
-  color: #b45309;
-}
-
-.sidebar-pill.info {
-  background: rgba(14, 165, 233, 0.15);
-  color: #0284c7;
-}
-
-.nav-item.active .sidebar-pill.warning,
-.nav-item.active .sidebar-pill.info {
-  background: rgba(255, 255, 255, 0.25);
-  color: #ffffff;
 }
 </style>

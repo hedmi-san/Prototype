@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db/database.js';
 import { sendSuccess, sendError } from '../common/response.js';
-import { authenticate, requireRole, logAudit, validateWarehouseScope, enforceWarehouseScope } from '../middleware/auth.js';
+import { authenticate, requireRole, logAudit } from '../middleware/auth.js';
 const router = Router();
 function formatDateStr(d) {
     const year = d.getFullYear();
@@ -9,26 +9,18 @@ function formatDateStr(d) {
     const day = String(d.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
 }
-// 1. GET /employees - List employees with optional warehouse and status filters
+// 1. GET /employees - List employees with optional status filter
 router.get('/', authenticate, async (req, res) => {
     try {
-        const requestedWarehouseId = req.query.warehouseId ? Number(req.query.warehouseId) : undefined;
-        const warehouseId = enforceWarehouseScope(req.user, requestedWarehouseId);
         const status = req.query.status;
         let sql = `
-      SELECT e.id, e.warehouse_id, w.name as warehouse_name, w.code as warehouse_code,
-             e.full_name, e.national_id, e.phone, e.position,
+      SELECT e.id, e.full_name, e.national_id, e.phone, e.position,
              e.base_salary, COALESCE(e.status, CASE WHEN e.active THEN 'ACTIVE' ELSE 'TERMINATED' END) as status,
              e.active, e.hire_date, e.created_at
       FROM employees e
-      JOIN warehouses w ON e.warehouse_id = w.id
     `;
         const params = [];
         const conditions = [];
-        if (warehouseId) {
-            params.push(warehouseId);
-            conditions.push(`e.warehouse_id = $${params.length}`);
-        }
         if (status && status !== 'ALL') {
             params.push(status);
             conditions.push(`COALESCE(e.status, CASE WHEN e.active THEN 'ACTIVE' ELSE 'TERMINATED' END) = $${params.length}`);
@@ -40,9 +32,6 @@ router.get('/', authenticate, async (req, res) => {
         const result = await query(sql, params);
         const employees = result.rows.map((e) => ({
             id: e.id,
-            warehouseId: e.warehouse_id,
-            warehouseName: e.warehouse_name,
-            warehouseCode: e.warehouse_code,
             fullName: e.full_name,
             nationalId: e.national_id,
             phone: e.phone,
@@ -56,8 +45,7 @@ router.get('/', authenticate, async (req, res) => {
         return sendSuccess(res, employees);
     }
     catch (err) {
-        const isAccessDenied = err.message?.includes('Access denied');
-        return sendError(res, err.message, isAccessDenied ? 403 : 500);
+        return sendError(res, err.message, 500);
     }
 });
 // 2. GET /employees/:id - Get single employee details
@@ -65,34 +53,18 @@ router.get('/:id', authenticate, async (req, res) => {
     try {
         const id = Number(req.params.id);
         const result = await query(`
-      SELECT e.id, e.warehouse_id, w.name as warehouse_name, w.code as warehouse_code,
-             w.location as warehouse_location, w.contact_number as warehouse_phone,
-             e.full_name, e.national_id, e.phone, e.position,
+      SELECT e.id, e.full_name, e.national_id, e.phone, e.position,
              e.base_salary, COALESCE(e.status, CASE WHEN e.active THEN 'ACTIVE' ELSE 'TERMINATED' END) as status,
              e.active, e.hire_date, e.created_at
       FROM employees e
-      JOIN warehouses w ON e.warehouse_id = w.id
       WHERE e.id = $1
     `, [id]);
         const e = result.rows[0];
         if (!e) {
             return sendError(res, `Employee not found with id ${id}`, 404);
         }
-        if (req.user) {
-            try {
-                validateWarehouseScope(req.user, e.warehouse_id);
-            }
-            catch (err) {
-                return sendError(res, err.message, 403);
-            }
-        }
         return sendSuccess(res, {
             id: e.id,
-            warehouseId: e.warehouse_id,
-            warehouseName: e.warehouse_name,
-            warehouseCode: e.warehouse_code,
-            warehouseLocation: e.warehouse_location,
-            warehousePhone: e.warehouse_phone,
             fullName: e.full_name,
             nationalId: e.national_id,
             phone: e.phone,
@@ -112,18 +84,10 @@ router.get('/:id', authenticate, async (req, res) => {
 router.get('/:id/performance', authenticate, async (req, res) => {
     try {
         const id = Number(req.params.id);
-        const empRes = await query('SELECT id, warehouse_id, full_name, base_salary FROM employees WHERE id = $1', [id]);
+        const empRes = await query('SELECT id, full_name, base_salary FROM employees WHERE id = $1', [id]);
         const emp = empRes.rows[0];
         if (!emp)
             return sendError(res, `Employee not found with id ${id}`, 404);
-        if (req.user) {
-            try {
-                validateWarehouseScope(req.user, emp.warehouse_id);
-            }
-            catch (err) {
-                return sendError(res, err.message, 403);
-            }
-        }
         const preset = req.query.preset || 'thisMonth';
         const customStart = req.query.startDate;
         const customEnd = req.query.endDate;
@@ -224,7 +188,6 @@ router.get('/:id/performance', authenticate, async (req, res) => {
             periodLabel = `${startDate} au ${endDate}`;
         }
         else {
-            // thisMonth (default)
             const thisMonthDate = new Date(now.getFullYear(), now.getMonth(), 1);
             startDate = formatDateStr(thisMonthDate);
             endDate = formatDateStr(now);
@@ -238,7 +201,6 @@ router.get('/:id/performance', authenticate, async (req, res) => {
         const endTs = `${endDate} 23:59:59`;
         const priorStartTs = `${priorStartDate} 00:00:00`;
         const priorEndTs = `${priorEndDate} 23:59:59`;
-        // 1. Current period sales & revenue & units
         const currentSalesRes = await query(`
       SELECT 
         COUNT(DISTINCT s.id) as sales_count,
@@ -255,7 +217,6 @@ router.get('/:id/performance', authenticate, async (req, res) => {
         const totalRevenue = Number(currentSalesRes.rows[0]?.total_revenue || 0);
         const totalUnitsSold = Number(currentSalesRes.rows[0]?.total_units_sold || 0);
         const averageBasket = salesCount > 0 ? totalRevenue / salesCount : 0;
-        // 2. Prior period metrics for comparison
         const priorSalesRes = await query(`
       SELECT 
         COUNT(DISTINCT s.id) as sales_count,
@@ -274,7 +235,6 @@ router.get('/:id/performance', authenticate, async (req, res) => {
         const revenueGrowthPct = priorTotalRevenue > 0
             ? Number((((totalRevenue - priorTotalRevenue) / priorTotalRevenue) * 100).toFixed(1))
             : (totalRevenue > 0 ? 100 : 0);
-        // 3. Top products sold by this employee in the period
         const topProductsRes = await query(`
       SELECT 
         p.id as product_id,
@@ -302,7 +262,6 @@ router.get('/:id/performance', authenticate, async (req, res) => {
             quantitySold: Number(row.quantity_sold),
             totalAmount: Number(row.total_amount),
         }));
-        // 4. Compensation summary across all time & latest salary record
         const compRes = await query(`
       SELECT 
         COALESCE(SUM(total_amount), 0) as lifetime_paid,
@@ -345,18 +304,9 @@ router.get('/:id/performance', authenticate, async (req, res) => {
 router.get('/:id/sales', authenticate, async (req, res) => {
     try {
         const id = Number(req.params.id);
-        const empCheck = await query('SELECT id, warehouse_id FROM employees WHERE id = $1', [id]);
-        const emp = empCheck.rows[0];
-        if (!emp)
+        const empCheck = await query('SELECT id FROM employees WHERE id = $1', [id]);
+        if (!empCheck.rows[0])
             return sendError(res, `Employee not found with id ${id}`, 404);
-        if (req.user) {
-            try {
-                validateWarehouseScope(req.user, emp.warehouse_id);
-            }
-            catch (err) {
-                return sendError(res, err.message, 403);
-            }
-        }
         const startDate = req.query.startDate;
         const endDate = req.query.endDate;
         const search = req.query.search?.trim();
@@ -365,7 +315,6 @@ router.get('/:id/sales', authenticate, async (req, res) => {
         const offset = (page - 1) * limit;
         let baseFromWhere = `
       FROM sales s
-      JOIN warehouses w ON s.warehouse_id = w.id
       JOIN users u ON s.user_id = u.id
       WHERE s.employee_id = $1
     `;
@@ -395,7 +344,7 @@ router.get('/:id/sales', authenticate, async (req, res) => {
         const limitIdx = selectParams.length - 1;
         const offsetIdx = selectParams.length;
         const selectQuery = `
-      SELECT s.id, s.invoice_number, s.warehouse_id, w.name as warehouse_name, w.code as warehouse_code,
+      SELECT s.id, s.invoice_number,
              s.user_id, u.full_name as user_name, s.customer_name, s.customer_phone,
              s.total_amount, s.status, COALESCE(s.sale_date, s.created_at) as sale_date, s.created_at
       ${baseFromWhere}
@@ -432,9 +381,6 @@ router.get('/:id/sales', authenticate, async (req, res) => {
         const items = salesRows.map((s) => ({
             id: s.id,
             invoiceNumber: s.invoice_number,
-            warehouseId: s.warehouse_id,
-            warehouseName: s.warehouse_name,
-            warehouseCode: s.warehouse_code,
             userId: s.user_id,
             userName: s.user_name,
             customerName: s.customer_name,
@@ -460,29 +406,18 @@ router.get('/:id/sales', authenticate, async (req, res) => {
     }
 });
 // 5. GET /employees/:id/salaries - Salary records snapshot history for this employee
-router.get('/:id/salaries', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 'MANAGER', 'ACCOUNTANT'), async (req, res) => {
+router.get('/:id/salaries', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req, res) => {
     try {
         const id = Number(req.params.id);
-        const empCheck = await query('SELECT id, warehouse_id FROM employees WHERE id = $1', [id]);
-        const emp = empCheck.rows[0];
-        if (!emp)
+        const empCheck = await query('SELECT id FROM employees WHERE id = $1', [id]);
+        if (!empCheck.rows[0])
             return sendError(res, `Employee not found with id ${id}`, 404);
-        if (req.user) {
-            try {
-                validateWarehouseScope(req.user, emp.warehouse_id);
-            }
-            catch (err) {
-                return sendError(res, err.message, 403);
-            }
-        }
         const sql = `
       SELECT s.id, s.employee_id, e.full_name as employee_name, e.position as employee_position,
-             s.warehouse_id, w.name as warehouse_name, w.code as warehouse_code,
              s.period, s.base_salary, s.bonus1, s.bonus2, s.total_amount,
              s.payment_date, s.created_at
       FROM salaries s
       JOIN employees e ON s.employee_id = e.id
-      JOIN warehouses w ON s.warehouse_id = w.id
       WHERE s.employee_id = $1
       ORDER BY s.period DESC, s.payment_date DESC
     `;
@@ -492,9 +427,6 @@ router.get('/:id/salaries', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 
             employeeId: s.employee_id,
             employeeName: s.employee_name,
             employeePosition: s.employee_position,
-            warehouseId: s.warehouse_id,
-            warehouseName: s.warehouse_name,
-            warehouseCode: s.warehouse_code,
             period: s.period,
             baseSalary: Number(s.base_salary),
             bonus1: Number(s.bonus1),
@@ -512,27 +444,17 @@ router.get('/:id/salaries', authenticate, requireRole('ADMIN', 'SUPER_MANAGER', 
 // 6. POST /employees - Register new employee
 router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res) => {
     try {
-        const { warehouseId, fullName, nationalId, phone, position, baseSalary, hireDate, status } = req.body;
-        const targetWarehouseId = warehouseId || req.user?.warehouseId;
-        if (!targetWarehouseId || !fullName || !nationalId || !position || baseSalary === undefined) {
-            return sendError(res, 'warehouseId, fullName, nationalId, position, and baseSalary are required', 400);
-        }
-        if (req.user) {
-            try {
-                validateWarehouseScope(req.user, targetWarehouseId);
-            }
-            catch (err) {
-                return sendError(res, err.message, 403);
-            }
+        const { fullName, nationalId, phone, position, baseSalary, hireDate, status } = req.body;
+        if (!fullName || !nationalId || !position || baseSalary === undefined) {
+            return sendError(res, 'fullName, nationalId, position, and baseSalary are required', 400);
         }
         const employeeStatus = status || 'ACTIVE';
         const isActive = employeeStatus === 'ACTIVE';
         const insertRes = await query(`
-      INSERT INTO employees (warehouse_id, full_name, national_id, phone, position, base_salary, status, active, hire_date)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      INSERT INTO employees (full_name, national_id, phone, position, base_salary, status, active, hire_date)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *
     `, [
-            targetWarehouseId,
             fullName.trim(),
             nationalId.trim(),
             phone ? phone.trim() : '',
@@ -543,10 +465,9 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res)
             hireDate || new Date().toISOString().substring(0, 10),
         ]);
         const employee = insertRes.rows[0];
-        await logAudit(req.user, 'EMPLOYEE_CREATED', 'EMPLOYEE', employee.id, `Registered employee ${fullName} (${position}) with base salary ${baseSalary} DA`, targetWarehouseId);
+        await logAudit(req.user, 'EMPLOYEE_CREATED', 'EMPLOYEE', employee.id, `Registered employee ${fullName} (${position}) with base salary ${baseSalary} DA`);
         return sendSuccess(res, {
             id: employee.id,
-            warehouseId: employee.warehouse_id,
             fullName: employee.full_name,
             nationalId: employee.national_id,
             phone: employee.phone,
@@ -566,20 +487,11 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res)
 router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res) => {
     try {
         const id = Number(req.params.id);
-        const { warehouseId, fullName, nationalId, phone, position, baseSalary, hireDate, status, active } = req.body;
+        const { fullName, nationalId, phone, position, baseSalary, hireDate, status, active } = req.body;
         const currentRes = await query('SELECT * FROM employees WHERE id = $1', [id]);
         const current = currentRes.rows[0];
         if (!current)
             return sendError(res, `Employee not found with id ${id}`, 404);
-        if (req.user) {
-            try {
-                validateWarehouseScope(req.user, current.warehouse_id);
-            }
-            catch (err) {
-                return sendError(res, err.message, 403);
-            }
-        }
-        const updatedWarehouseId = warehouseId ? Number(warehouseId) : current.warehouse_id;
         const updatedName = (fullName !== undefined ? fullName : current.full_name).trim();
         const updatedNatId = (nationalId !== undefined ? nationalId : current.national_id).trim();
         const updatedPhone = phone !== undefined ? phone.trim() : current.phone;
@@ -596,12 +508,11 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, re
         const updatedActive = updatedStatus === 'ACTIVE';
         const updateRes = await query(`
       UPDATE employees
-      SET warehouse_id = $1, full_name = $2, national_id = $3, phone = $4,
-          position = $5, base_salary = $6, status = $7, active = $8, hire_date = $9
-      WHERE id = $10
+      SET full_name = $1, national_id = $2, phone = $3,
+          position = $4, base_salary = $5, status = $6, active = $7, hire_date = $8
+      WHERE id = $9
       RETURNING *
     `, [
-            updatedWarehouseId,
             updatedName,
             updatedNatId,
             updatedPhone,
@@ -613,10 +524,9 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, re
             id,
         ]);
         const updated = updateRes.rows[0];
-        await logAudit(req.user, 'EMPLOYEE_UPDATED', 'EMPLOYEE', id, `Updated employee ${updatedName} (status: ${updatedStatus}, salary: ${updatedSalary} DA)`, updatedWarehouseId);
+        await logAudit(req.user, 'EMPLOYEE_UPDATED', 'EMPLOYEE', id, `Updated employee ${updatedName} (status: ${updatedStatus}, salary: ${updatedSalary} DA)`);
         return sendSuccess(res, {
             id: updated.id,
-            warehouseId: updated.warehouse_id,
             fullName: updated.full_name,
             nationalId: updated.national_id,
             phone: updated.phone,

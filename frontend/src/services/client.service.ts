@@ -6,11 +6,9 @@ import type {
   ClientKPIs,
   ClientPayment,
   ClientRefund,
-  PaymentAllocation,
   StatementOfAccount,
   Sale,
   PaginationParams,
-  PaginatedData,
 } from '../types';
 import { downloadCsvResponse } from '../utils/export';
 
@@ -44,7 +42,6 @@ export interface CreateClientDto {
   activite?: string;
   nis?: string;
   openingBalance?: number;
-  warehouseId?: number;
 }
 
 export interface UpdateClientDto {
@@ -61,7 +58,6 @@ export interface UpdateClientDto {
 }
 
 export interface StatementQueryParams {
-  warehouseId?: number;
   startDate?: string;
   endDate?: string;
   page?: number;
@@ -95,7 +91,6 @@ export interface PaginatedPaymentsResponse {
 
 export interface CreatePaymentDto {
   clientId: number;
-  warehouseId: number;
   amount: number;
   paymentMethod: string;
   referenceNumber?: string;
@@ -108,7 +103,6 @@ export interface AdjustBalanceDto {
   amount: number;
   direction: 'DEBIT' | 'CREDIT';
   description: string;
-  warehouseId?: number;
 }
 
 export const clientService = {
@@ -166,9 +160,7 @@ export const clientService = {
     return response.data.data;
   },
 
-  // Payment receipts & general payments
   async getPayments(params?: {
-    warehouseId?: number;
     clientId?: number;
     startDate?: string;
     endDate?: string;
@@ -190,15 +182,13 @@ export const clientService = {
     return response.data.data;
   },
 
-  async refundClientAdvance(clientId: number, data: { amount: number; warehouseId?: number; notes?: string }): Promise<ClientRefund> {
+  async refundClientAdvance(clientId: number, data: { amount: number; notes?: string }): Promise<ClientRefund> {
     const response = await api.post<ApiResponse<ClientRefund>>(`/clients/${clientId}/refund`, data);
     return response.data.data;
   },
 
-  async getClientRefunds(clientId: number, warehouseId?: number): Promise<ClientRefund[]> {
-    const response = await api.get<ApiResponse<ClientRefund[]>>(`/clients/${clientId}/refunds`, {
-      params: warehouseId ? { warehouseId } : undefined,
-    });
+  async getClientRefunds(clientId: number): Promise<ClientRefund[]> {
+    const response = await api.get<ApiResponse<ClientRefund[]>>(`/clients/${clientId}/refunds`);
     return response.data.data;
   },
 
@@ -207,4 +197,3 @@ export const clientService = {
     return response.data.data;
   },
 };
-

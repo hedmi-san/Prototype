@@ -2,8 +2,6 @@
 import { ref, computed, watch } from 'vue';
 import type { Client, ClientDetail, ClientRefund } from '../../types';
 import { clientService } from '../../services/client.service';
-import { useWarehouseStore } from '../../stores/warehouse.store';
-import { useAuthStore } from '../../stores/auth.store';
 import { formatCurrency } from '../../utils/formatters';
 import AppModal from '../common/AppModal.vue';
 import AppButton from '../common/AppButton.vue';
@@ -19,11 +17,7 @@ const emit = defineEmits<{
   (e: 'saved', refund: ClientRefund): void;
 }>();
 
-const warehouseStore = useWarehouseStore();
-const authStore = useAuthStore();
-
 const amount = ref<number>(0);
-const selectedWarehouseId = ref<number>(authStore.activeWarehouseId || warehouseStore.warehouses[0]?.id || 1);
 const notes = ref('');
 const submitting = ref(false);
 const errorMessage = ref('');
@@ -60,7 +54,6 @@ watch(
       errorMessage.value = '';
       submitting.value = false;
       notes.value = '';
-      selectedWarehouseId.value = authStore.activeWarehouseId || warehouseStore.warehouses[0]?.id || 1;
       // Initialize amount with available advance
       amount.value = availableAdvance.value > 0 ? availableAdvance.value : 0;
     }
@@ -92,7 +85,6 @@ async function handleSubmit() {
   try {
     const refund = await clientService.refundClientAdvance(props.client.id, {
       amount: Number(amount.value),
-      warehouseId: Number(selectedWarehouseId.value),
       notes: notes.value.trim(),
     });
 
@@ -190,27 +182,16 @@ async function handleSubmit() {
           </p>
         </div>
 
-        <!-- Warehouse & Method Grid -->
-        <div class="form-grid-2">
-          <div class="form-group">
-            <label class="form-label">Caisse / Dépôt de Décaissement *</label>
-            <select v-model="selectedWarehouseId" class="form-select" required>
-              <option v-for="w in warehouseStore.warehouses" :key="w.id" :value="w.id">
-                {{ w.name }} ({{ w.code }})
-              </option>
-            </select>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">Mode de Décaissement</label>
-            <div class="payment-method-badge">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="2" y="6" width="20" height="12" rx="2" />
-                <circle cx="12" cy="12" r="2" />
-                <path d="M6 12h.01M18 12h.01" />
-              </svg>
-              <span>Espèces Uniquement (Caisse)</span>
-            </div>
+        <!-- Method -->
+        <div class="form-group">
+          <label class="form-label">Mode de Décaissement</label>
+          <div class="payment-method-badge">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="6" width="20" height="12" rx="2" />
+              <circle cx="12" cy="12" r="2" />
+              <path d="M6 12h.01M18 12h.01" />
+            </svg>
+            <span>Espèces Uniquement (Caisse)</span>
           </div>
         </div>
 
