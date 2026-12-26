@@ -304,6 +304,8 @@ p, .text-body {
   .a4-invoice-sheet,
   .printable-invoice-target,
   .a4-document-sheet,
+  .a4-sheet,
+  .printable-doc-target,
   .pickup-slip-wrapper,
   .pickup-slip {
     position: static !important;

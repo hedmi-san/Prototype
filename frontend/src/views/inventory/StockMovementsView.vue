@@ -81,6 +81,9 @@ function getBadgeVariant(type?: string): 'neutral' | 'success' | 'danger' | 'war
     case 'SALE': return 'danger';
     case 'SALE_EDIT': return 'warning';
     case 'SALE_CANCEL': return 'danger';
+    case 'PURCHASE': return 'success';
+    case 'PURCHASE_EDIT': return 'warning';
+    case 'PURCHASE_CANCEL': return 'danger';
     case 'ADJUSTMENT': return 'neutral';
     default: return 'neutral';
   }
@@ -131,6 +134,9 @@ function getBadgeVariant(type?: string): 'neutral' | 'success' | 'danger' | 'war
         <select v-model="typeFilter" class="filter-select">
           <option value="">Tous les types de mouvement</option>
           <option value="INITIAL_STOCK">Stock initial</option>
+          <option value="PURCHASE">Entrée Achat</option>
+          <option value="PURCHASE_EDIT">Modif. Achat</option>
+          <option value="PURCHASE_CANCEL">Annulation Achat</option>
           <option value="SALE">Sortie Vente</option>
           <option value="SALE_EDIT">Modif. Vente</option>
           <option value="SALE_CANCEL">Annulation Vente</option>

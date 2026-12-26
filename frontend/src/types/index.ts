@@ -54,7 +54,7 @@ export interface Stock {
   updatedAt: string;
 }
 
-export type StockMovementType = 'INITIAL_STOCK' | 'SALE' | 'SALE_EDIT' | 'SALE_CANCEL' | 'ADJUSTMENT';
+export type StockMovementType = 'INITIAL_STOCK' | 'SALE' | 'SALE_EDIT' | 'SALE_CANCEL' | 'PURCHASE' | 'PURCHASE_EDIT' | 'PURCHASE_CANCEL' | 'ADJUSTMENT';
 
 export interface StockMovement {
   id: number;
@@ -584,4 +584,178 @@ export interface CompanyProfile extends PublicCompanyBranding {
   nis: string;
   defaultBrand: string;
   updatedAt?: string;
+}
+
+export interface Supplier {
+  id: number;
+  code: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  rc?: string | null;
+  nif?: string | null;
+  art?: string | null;
+  activite?: string | null;
+  nis?: string | null;
+  numFiscal?: string | null;
+  openingBalance: number;
+  currentBalance: number;
+  isDefault: boolean;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupplierDetail extends Supplier {
+  stats?: {
+    purchasesCount: number;
+    totalPurchased: number;
+    totalPaid: number;
+    openPurchasesCount: number;
+  };
+}
+
+export interface SupplierKPIs {
+  totalSuppliers: number;
+  totalCreditors: number;
+  totalDebt: number;
+  totalAdvance: number;
+}
+
+export interface SupplierTransaction {
+  id: number;
+  supplierId: number;
+  type: 'OPENING_BALANCE' | 'PURCHASE' | 'PAYMENT' | 'CREDIT_NOTE' | 'ADJUSTMENT' | 'REFUND';
+  referenceType?: string | null;
+  referenceId?: number | null;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+  storedRunningBalance?: number;
+  description: string;
+  transactionDate: string;
+  createdById: number;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface SupplierStatement {
+  supplier: Supplier;
+  filter: {
+    startDate: string | null;
+    endDate: string | null;
+  };
+  periodOpeningBalance: number;
+  totalDebit: number;
+  totalCredit: number;
+  closingBalance: number;
+  currentTotalBalance: number;
+  pagination?: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  transactions: SupplierTransaction[];
+}
+
+export interface SupplierPaymentAllocation {
+  id?: number;
+  purchaseId: number;
+  purchaseNumber: string;
+  supplierInvoiceNumber?: string;
+  allocatedAmount: number;
+  purchaseTotal: number;
+  purchaseDate?: string;
+}
+
+export interface SupplierPayment {
+  id: number;
+  paymentNumber: string;
+  supplierId: number;
+  supplierName?: string;
+  supplierCode?: string;
+  supplierPhone?: string;
+  supplierAddress?: string;
+  amount: number;
+  paymentMethod: string;
+  referenceNumber?: string;
+  paymentDate: string;
+  notes?: string;
+  transactionId?: number;
+  previousBalance?: number | null;
+  newBalance?: number | null;
+  createdById?: number;
+  createdByName?: string;
+  createdAt: string;
+  allocations?: SupplierPaymentAllocation[];
+}
+
+export interface SupplierRefund {
+  id: number;
+  refundNumber: string;
+  supplierId: number;
+  supplierName?: string;
+  supplierCode?: string;
+  supplierPhone?: string;
+  supplierAddress?: string;
+  amount: number;
+  refundMethod: 'CASH';
+  notes?: string;
+  transactionId?: number;
+  priorBalance?: number | null;
+  previousBalance?: number | null;
+  newBalance?: number | null;
+  createdById?: number;
+  createdByName?: string;
+  createdAt: string;
+}
+
+export type PurchaseStatus = 'COMPLETED' | 'CANCELLED';
+
+export interface PurchaseItem {
+  id: number;
+  productId: number;
+  productReference: string;
+  productName: string;
+  productBrand?: string;
+  productUnit?: string;
+  productBoxSize?: number;
+  currentProductPurchasePrice?: number;
+  quantity: number;
+  unitPrice: number;
+  subtotal: number;
+  updateProductPrice?: boolean;
+}
+
+export interface Purchase {
+  id: number;
+  purchaseNumber: string;
+  supplierInvoiceNumber?: string;
+  supplierId?: number | null;
+  supplierName: string;
+  supplierCode?: string;
+  supplierIsDefault?: boolean;
+  supplierPhone?: string;
+  supplierAddress?: string;
+  supplierRc?: string;
+  supplierNif?: string;
+  supplierArt?: string;
+  supplierNis?: string;
+  totalAmount: number;
+  paidAmount: number;
+  advanceDeducted?: number;
+  remainingAmount?: number;
+  paymentStatus: PaymentStatus;
+  status: PurchaseStatus;
+  notes?: string;
+  purchaseDate: string;
+  createdById?: number;
+  createdByName?: string;
+  userId?: number;
+  userName?: string;
+  items: PurchaseItem[];
+  createdAt: string;
+  updatedAt: string;
 }

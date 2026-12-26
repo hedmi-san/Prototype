@@ -545,16 +545,17 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
 
       const saleId = saleRes.rows[0].id;
 
-      // 5. Create Sale Items
+      // 5. Create Sale Items (snapshot product purchase_price for immutable historical COGS)
       for (const item of items) {
-        const prodRes = await client.query('SELECT sale_price FROM products WHERE id = $1', [item.productId]);
+        const prodRes = await client.query('SELECT sale_price, purchase_price FROM products WHERE id = $1', [item.productId]);
         const unitPrice = item.unitPrice !== undefined ? Number(item.unitPrice) : Number(prodRes.rows[0].sale_price);
+        const unitPurchasePrice = Number(prodRes.rows[0].purchase_price || 0);
         const subtotal = Number(item.quantity) * unitPrice;
 
         await client.query(`
-          INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, subtotal)
-          VALUES ($1, $2, $3, $4, $5)
-        `, [saleId, item.productId, Number(item.quantity), unitPrice, subtotal]);
+          INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, unit_purchase_price, subtotal)
+          VALUES ($1, $2, $3, $4, $5, $6)
+        `, [saleId, item.productId, Number(item.quantity), unitPrice, unitPurchasePrice, subtotal]);
       }
 
       // 6. Record Financial Ledger Entries
@@ -775,14 +776,18 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
 
       if (items && Array.isArray(items) && items.length > 0) {
         const existingItemsRes = await client.query(
-          'SELECT product_id, quantity, unit_price FROM sale_items WHERE sale_id = $1',
+          'SELECT product_id, quantity, unit_price, unit_purchase_price FROM sale_items WHERE sale_id = $1',
           [id]
         );
 
         const oldMap = new Map<number, number>();
+        const oldPurchasePriceMap = new Map<number, number>();
         for (const row of existingItemsRes.rows) {
           const pid = Number(row.product_id);
           oldMap.set(pid, (oldMap.get(pid) || 0) + Number(row.quantity));
+          if (row.unit_purchase_price !== null && row.unit_purchase_price !== undefined && !oldPurchasePriceMap.has(pid)) {
+            oldPurchasePriceMap.set(pid, Number(row.unit_purchase_price));
+          }
         }
 
         const newMap = new Map<number, { quantity: number; unitPrice?: number }>();
@@ -808,7 +813,7 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
         const productInfoMap = new Map<number, any>();
 
         for (const pid of allProductIds) {
-          const prodRes = await client.query('SELECT id, name, sale_price FROM products WHERE id = $1', [pid]);
+          const prodRes = await client.query('SELECT id, name, sale_price, purchase_price FROM products WHERE id = $1', [pid]);
           const product = prodRes.rows[0];
           if (!product) throw new Error(`Produit introuvable avec l'identifiant ${pid}`);
           productInfoMap.set(pid, product);
@@ -884,11 +889,14 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
             throw new Error(`Prix unitaire invalide pour le produit ${product.name}`);
           }
           const subtotal = qty * unitPrice;
+          const unitPurchasePrice = oldPurchasePriceMap.has(pid)
+            ? oldPurchasePriceMap.get(pid)!
+            : Number(product.purchase_price || 0);
 
           await client.query(`
-            INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, subtotal)
-            VALUES ($1, $2, $3, $4, $5)
-          `, [id, pid, qty, unitPrice, subtotal]);
+            INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, unit_purchase_price, subtotal)
+            VALUES ($1, $2, $3, $4, $5, $6)
+          `, [id, pid, qty, unitPrice, unitPurchasePrice, subtotal]);
 
           newTotal += subtotal;
         }

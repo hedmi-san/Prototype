@@ -129,6 +129,12 @@ export function formatMovementType(type: StockMovementType | string | null | und
       return 'Modif. Vente';
     case 'SALE_CANCEL':
       return 'Annulation Vente';
+    case 'PURCHASE':
+      return 'Entrée Achat';
+    case 'PURCHASE_EDIT':
+      return 'Modif. Achat';
+    case 'PURCHASE_CANCEL':
+      return 'Annulation Achat';
     case 'ADJUSTMENT':
       return 'Ajustement inventaire';
     default:
@@ -181,6 +187,14 @@ export function formatEntityType(entity: string | null | undefined): string {
       return 'Client';
     case 'FACTURE':
       return 'Facture';
+    case 'SUPPLIER':
+      return 'Fournisseur';
+    case 'PURCHASE':
+      return 'Achat';
+    case 'SUPPLIER_PAYMENT':
+      return 'Versement Fournisseur';
+    case 'SUPPLIER_REFUND':
+      return 'Remboursement Fournisseur';
     default:
       return entity;
   }

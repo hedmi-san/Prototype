@@ -189,9 +189,9 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req: AuthR
     );
     const totalSalesThisMonth = Number(salesMonthRes.rows[0]?.total || 0);
 
-    // 5. Period COGS, Expenses, Salaries & Net Profit
+    // 5. Period COGS, Expenses, Salaries & Net Profit (uses snapshotted sale_items.unit_purchase_price)
     const cogsRes = await query(`
-      SELECT SUM(si.quantity * p.purchase_price) as cogs
+      SELECT SUM(si.quantity * COALESCE(si.unit_purchase_price, p.purchase_price)) as cogs
       FROM sale_items si
       JOIN sales s ON si.sale_id = s.id
       JOIN products p ON si.product_id = p.id
@@ -473,9 +473,9 @@ router.get('/financial', authenticate, async (req: AuthRequest, res) => {
     `, [startDate, endDate]);
     const totalRevenue = round2(Number(revRes.rows[0]?.revenue || 0));
 
-    // 2. Cost of Goods Sold (COGS)
+    // 2. Cost of Goods Sold (COGS) — uses snapshotted sale_items.unit_purchase_price
     const cogsRes = await query(`
-      SELECT SUM(si.quantity * p.purchase_price) as cogs
+      SELECT SUM(si.quantity * COALESCE(si.unit_purchase_price, p.purchase_price)) as cogs
       FROM sale_items si
       JOIN sales s ON si.sale_id = s.id
       JOIN products p ON si.product_id = p.id

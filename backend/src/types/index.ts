@@ -56,7 +56,7 @@ export interface StockMovement {
   product_id: number;
   product_name?: string;
   product_reference?: string;
-  movement_type: 'INITIAL_STOCK' | 'SALE' | 'SALE_EDIT' | 'SALE_CANCEL' | 'ADJUSTMENT';
+  movement_type: 'INITIAL_STOCK' | 'SALE' | 'SALE_EDIT' | 'SALE_CANCEL' | 'PURCHASE' | 'PURCHASE_EDIT' | 'PURCHASE_CANCEL' | 'ADJUSTMENT';
   quantity_change: number;
   reference: string;
   notes: string;
@@ -91,6 +91,7 @@ export interface SaleItem {
   product_reference?: string;
   quantity: number;
   unit_price: number;
+  unit_purchase_price?: number | null;
   subtotal: number;
 }
 
@@ -165,4 +166,99 @@ export interface CreateClientRefundRequest {
   amount: number;
   notes?: string;
   refundMethod?: 'CASH';
+}
+
+export interface Supplier {
+  id: number;
+  code: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  rc?: string | null;
+  nif?: string | null;
+  art?: string | null;
+  activite?: string | null;
+  nis?: string | null;
+  num_fiscal?: string | null;
+  opening_balance: number;
+  current_balance: number;
+  is_default: boolean;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Purchase {
+  id: number;
+  purchase_number: string;
+  supplier_invoice_number?: string | null;
+  user_id: number;
+  user_name?: string;
+  supplier_id?: number | null;
+  supplier_name: string;
+  supplier_phone?: string;
+  total_amount: number;
+  paid_amount: number;
+  advance_deducted: number;
+  payment_status: 'PAID' | 'PARTIALLY_PAID' | 'UNPAID' | 'CANCELLED';
+  status: 'COMPLETED' | 'CANCELLED';
+  notes?: string | null;
+  purchase_date: string;
+  created_at: string;
+  updated_at: string;
+  items?: PurchaseItem[];
+}
+
+export interface PurchaseItem {
+  id: number;
+  purchase_id: number;
+  product_id: number;
+  product_name?: string;
+  product_reference?: string;
+  quantity: number;
+  unit_price: number;
+  subtotal: number;
+  update_product_price?: boolean;
+}
+
+export interface SupplierTransaction {
+  id: number;
+  supplier_id: number;
+  type: 'OPENING_BALANCE' | 'PURCHASE' | 'PAYMENT' | 'CREDIT_NOTE' | 'ADJUSTMENT' | 'REFUND';
+  reference_type?: string | null;
+  reference_id?: number | null;
+  debit: number;
+  credit: number;
+  running_balance: number;
+  description: string;
+  transaction_date: string;
+  created_by: number;
+  created_at: string;
+}
+
+export interface SupplierPayment {
+  id: number;
+  payment_number: string;
+  supplier_id: number;
+  amount: number;
+  payment_method: 'CASH' | 'CHECK' | 'BANK_TRANSFER' | 'CARD';
+  reference_number?: string;
+  payment_date: string;
+  notes?: string;
+  transaction_id?: number;
+  created_by: number;
+  created_at: string;
+}
+
+export interface SupplierRefund {
+  id: number;
+  refund_number: string;
+  supplier_id: number;
+  amount: number;
+  refund_method: 'CASH';
+  notes?: string;
+  transaction_id?: number;
+  created_by: number;
+  created_at: string;
 }

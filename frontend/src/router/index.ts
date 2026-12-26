@@ -76,6 +76,30 @@ const router = createRouter({
           meta: { title: 'Fiche Client & Grand Livre' },
         },
         {
+          path: 'purchases',
+          name: 'purchases',
+          component: () => import('../views/purchases/PurchasesListView.vue'),
+          meta: { title: 'Achats & Réceptions' },
+        },
+        {
+          path: 'purchases/new',
+          name: 'create-purchase',
+          component: () => import('../views/purchases/CreatePurchaseView.vue'),
+          meta: { title: 'Nouvel Achat / Réception' },
+        },
+        {
+          path: 'suppliers',
+          name: 'suppliers',
+          component: () => import('../views/suppliers/SuppliersListView.vue'),
+          meta: { title: 'Gestion des Fournisseurs' },
+        },
+        {
+          path: 'suppliers/:id',
+          name: 'supplier-profile',
+          component: () => import('../views/suppliers/SupplierProfileView.vue'),
+          meta: { title: 'Fiche Fournisseur & Grand Livre' },
+        },
+        {
           path: 'expenses',
           name: 'expenses',
           component: () => import('../views/expenses/ExpenseListView.vue'),

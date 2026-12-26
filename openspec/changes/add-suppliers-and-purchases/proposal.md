@@ -1,0 +1,29 @@
+## Why
+
+The application currently manages the outbound commercial loop (clients, sales, credit ledgers, payments, and refunds) while stock replenishment relies only on ad-hoc manual stock receipts and adjustments. As a standard retail/wholesale store, we need full supplier management, purchase restocking, accounts payable tracking, and cost-change handling without corrupting historical profit reports.
+
+## What Changes
+
+- **Supplier Registry & Default Cash Supplier (`FRN-DIVERS`)**: Introduce a `suppliers` directory mirroring `clients`, where only `name` is required and fiscal fields (`RC`, `NIF`, `ART`, `NIS`, `Activité`, `Num Fiscal`) are optional. Auto-seed a default cash-only supplier (`FRN-DIVERS` — *Fournisseur Divers / Comptant*) with strict backend enforcement prohibiting credit, partial payment, advances, overpayments, standalone payments, adjustments, or refunds on the default supplier.
+- **Supplier Financial Ledger, Payments & Advances (Account 401)**: Add immutable double-column supplier accounting (`supplier_transactions`, `supplier_payments`, `supplier_payment_allocations`, `supplier_refunds`) using standard Account 401 semantics (`Credit` increases debt owed, `Debit` decreases debt owed, `running_balance = previous + credit - debit`, where `> 0` is debt owed and `< 0` is available advance credit). Support partial/full payment allocations across purchases, automatic advance deduction with opt-out on purchases, supplier cash refunds, and manual balance adjustments (`ADMIN`/`MANAGER` only).
+- **Purchases, Restocking, Edit & Cancellation**: Add `purchases` and `purchase_items` supporting `FULL_CASH`, `CREDIT`, and `PARTIAL_DOWNPAYMENT` conditions with simple unit prices and totals (no HT/TVA/Timbre breakdown). Purchases atomically increment `stock` (creating missing stock rows) and log `PURCHASE` stock movements. Full edit (`PUT /api/purchases/:id`) and cancellation (`POST /api/purchases/:id/cancel`) reconcile stock (`PURCHASE_EDIT`, `PURCHASE_CANCEL`) and supplier ledger balances atomically while enforcing negative-stock prevention (`physical_quantity >= 0`).
+- **Per-Line Latest Purchase Price Update & Historical COGS Protection**: Pre-fill purchase line prices from `products.purchase_price` and allow editing them with a **per-line** `updateProductPrice` checkbox (defaulting to checked when the line price differs from the catalog cost) to update `products.purchase_price` on save. Add `unit_purchase_price` to `sale_items` (backfilled for existing sales and snapshotted on new/edited sales) and update COGS queries in dashboard and financial reports to use the snapshotted cost so changing product purchase prices never retroactively alters historical profit figures.
+- **RBAC Alignment**: Allow `ADMIN`, `MANAGER`, and `ACCOUNTANT` to manage suppliers, record/edit purchases, record supplier payments, and process advance refunds. Restrict purchase cancellation/deletion and manual supplier balance adjustments to `ADMIN` and `MANAGER`.
+- **Frontend Modules & Printable A4 Documents**: Add `Achats & Réceptions` and `Fournisseurs` views/navigation mirroring `Ventes & Factures` and `Clients & Comptes`, plus print-optimized A4 documents: **Bon d'Achat**, **Bon de Réception**, **Reçu de Versement Fournisseur**, **Extrait de Compte Fournisseur**, and **Bon de Décharge** (advance refund receipt).
+
+## Capabilities
+
+### New Capabilities
+- `supplier-management`: Supplier directory CRUD with optional fiscal fields, auto-generated `FRN-XXXX` codes, pre-seeded `FRN-DIVERS` cash-only default supplier with strict backend guards, paginated directory with trigram typeahead search, supplier profile summary, and CSV export.
+- `supplier-financial-ledger`: Immutable Account 401 double-column supplier ledger, standalone supplier payments with purchase allocation, automatic advance deduction with opt-out, supplier advance cash refunds, manual balance adjustments, and date-filtered statements of account with CSV export.
+- `purchase-management`: Purchase creation (`FULL_CASH`, `CREDIT`, `PARTIAL_DOWNPAYMENT`), atomic stock increment and movement logging, per-line opt-out catalog purchase price updates, full purchase edit and cancellation with stock/ledger reconciliation and negative-stock guards, and printable A4 commercial/receiving documents.
+- `historical-cogs-snapshot`: Snapshotting `unit_purchase_price` on `sale_items` during sale creation/editing, idempotent backfill for historical sale items, and COGS calculation from snapshotted purchase cost across dashboard and financial reports.
+
+### Modified Capabilities
+<!-- No existing capability specs require behavioral requirement modifications. -->
+
+## Impact
+
+- **Database Schema (`backend/src/db/schema.ts`)**: Adds 7 tables (`suppliers`, `purchases`, `purchase_items`, `supplier_transactions`, `supplier_payments`, `supplier_payment_allocations`, `supplier_refunds`), adds `sale_items.unit_purchase_price` with idempotent backfill, seeds `FRN-DIVERS`, and creates supporting btree and `pg_trgm` indexes.
+- **Backend API (`backend/src/routes/`, `backend/src/app.ts`, `backend/src/types/index.ts`)**: Adds `supplier.routes.ts`, `supplier-payment.routes.ts`, and `purchase.routes.ts`; mounts routes under `/api/suppliers`, `/api/supplier-payments`, and `/api/purchases` (plus non-`/api` aliases); updates `sale.routes.ts` to snapshot `unit_purchase_price` and `report.routes.ts` to compute COGS from `COALESCE(si.unit_purchase_price, p.purchase_price)`.
+- **Frontend (`frontend/src/`)**: Adds `supplier.service.ts`, `purchase.service.ts`, `supplier.store.ts`, `SuppliersListView.vue`, `SupplierProfileView.vue`, `PurchasesListView.vue`, `CreatePurchaseView.vue`, reusable supplier combobox/modals, and print document components (`PurchaseOrderDocument.vue`, `ReceptionSlipDocument.vue`, `SupplierPaymentReceiptDocument.vue`, `SupplierRefundDocument.vue`), plus router and sidebar navigation entries in `DashboardLayout.vue`.

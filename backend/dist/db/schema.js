@@ -117,6 +117,7 @@ export async function initSchema() {
       product_id INTEGER NOT NULL REFERENCES products(id),
       quantity INTEGER NOT NULL CHECK(quantity > 0),
       unit_price NUMERIC(14, 2) NOT NULL,
+      unit_purchase_price NUMERIC(14, 2) DEFAULT NULL,
       subtotal NUMERIC(14, 2) NOT NULL
     );
 
@@ -266,6 +267,105 @@ export async function initSchema() {
       default_brand VARCHAR(100) NOT NULL DEFAULT '',
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS suppliers (
+      id SERIAL PRIMARY KEY,
+      code VARCHAR(50) NOT NULL UNIQUE,
+      name VARCHAR(255) NOT NULL,
+      phone VARCHAR(150),
+      email VARCHAR(100),
+      address TEXT,
+      rc VARCHAR(100),
+      nif VARCHAR(100),
+      art VARCHAR(100),
+      activite TEXT,
+      nis VARCHAR(100),
+      num_fiscal VARCHAR(100),
+      opening_balance NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
+      current_balance NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
+      is_default BOOLEAN NOT NULL DEFAULT FALSE,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS purchases (
+      id SERIAL PRIMARY KEY,
+      purchase_number VARCHAR(50) NOT NULL UNIQUE,
+      supplier_invoice_number VARCHAR(100),
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+      supplier_name VARCHAR(255) DEFAULT 'Fournisseur Divers / Comptant',
+      supplier_phone VARCHAR(150),
+      total_amount NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
+      paid_amount NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
+      advance_deducted NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
+      payment_status VARCHAR(50) NOT NULL DEFAULT 'PAID',
+      status VARCHAR(50) NOT NULL DEFAULT 'COMPLETED',
+      notes TEXT,
+      purchase_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS purchase_items (
+      id SERIAL PRIMARY KEY,
+      purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+      product_id INTEGER NOT NULL REFERENCES products(id),
+      quantity INTEGER NOT NULL CHECK(quantity > 0),
+      unit_price NUMERIC(14, 2) NOT NULL CHECK(unit_price >= 0),
+      subtotal NUMERIC(14, 2) NOT NULL,
+      update_product_price BOOLEAN NOT NULL DEFAULT FALSE
+    );
+
+    CREATE TABLE IF NOT EXISTS supplier_transactions (
+      id SERIAL PRIMARY KEY,
+      supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+      type VARCHAR(50) NOT NULL,
+      reference_type VARCHAR(50),
+      reference_id INTEGER,
+      debit NUMERIC(14, 2) NOT NULL DEFAULT 0.0 CHECK(debit >= 0),
+      credit NUMERIC(14, 2) NOT NULL DEFAULT 0.0 CHECK(credit >= 0),
+      running_balance NUMERIC(14, 2) NOT NULL,
+      description TEXT NOT NULL,
+      transaction_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS supplier_payments (
+      id SERIAL PRIMARY KEY,
+      payment_number VARCHAR(50) NOT NULL UNIQUE,
+      supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+      amount NUMERIC(14, 2) NOT NULL CHECK(amount > 0),
+      payment_method VARCHAR(50) NOT NULL DEFAULT 'CASH',
+      reference_number VARCHAR(100),
+      payment_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      notes TEXT,
+      transaction_id INTEGER REFERENCES supplier_transactions(id) ON DELETE RESTRICT,
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS supplier_payment_allocations (
+      id SERIAL PRIMARY KEY,
+      payment_id INTEGER NOT NULL REFERENCES supplier_payments(id) ON DELETE CASCADE,
+      purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+      allocated_amount NUMERIC(14, 2) NOT NULL CHECK(allocated_amount > 0),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS supplier_refunds (
+      id SERIAL PRIMARY KEY,
+      refund_number VARCHAR(50) NOT NULL UNIQUE,
+      supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+      amount NUMERIC(14, 2) NOT NULL CHECK(amount > 0),
+      refund_method VARCHAR(50) NOT NULL DEFAULT 'CASH',
+      notes TEXT,
+      transaction_id INTEGER REFERENCES supplier_transactions(id) ON DELETE RESTRICT,
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
     // Idempotent single-store migration for existing multi-warehouse databases
     await query(`
@@ -376,6 +476,11 @@ export async function initSchema() {
     ALTER TABLE clients ALTER COLUMN phone TYPE VARCHAR(150);
     ALTER TABLE factures ADD COLUMN IF NOT EXISTS client_nis VARCHAR(100);
     ALTER TABLE products ALTER COLUMN brand SET DEFAULT '';
+    ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS unit_purchase_price NUMERIC(14, 2) DEFAULT NULL;
+    UPDATE sale_items si
+    SET unit_purchase_price = p.purchase_price
+    FROM products p
+    WHERE si.product_id = p.id AND si.unit_purchase_price IS NULL;
   `);
     // Ensure singleton company settings row exists with neutral defaults
     await query(`
@@ -387,6 +492,12 @@ export async function initSchema() {
     await query(`
     INSERT INTO clients (code, name, phone, email, address, opening_balance, current_balance, is_default, active)
     VALUES ('CLT-COMPTOIR', 'Client Passager / Comptoir', 'N/A', '', 'Comptoir Vente Directe', 0.0, 0.0, TRUE, TRUE)
+    ON CONFLICT (code) DO NOTHING;
+  `);
+    // Ensure default cash-only supplier exists
+    await query(`
+    INSERT INTO suppliers (code, name, phone, email, address, opening_balance, current_balance, is_default, active)
+    VALUES ('FRN-DIVERS', 'Fournisseur Divers / Comptant', '', '', 'Achat Direct au Comptant', 0.0, 0.0, TRUE, TRUE)
     ON CONFLICT (code) DO NOTHING;
   `);
     // Performance indexes (single-store)
@@ -429,5 +540,23 @@ export async function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_factures_date ON factures(facture_date);
     CREATE INDEX IF NOT EXISTS idx_factures_situation ON factures(situation);
     CREATE INDEX IF NOT EXISTS idx_facture_items_facture_id ON facture_items(facture_id);
+    CREATE INDEX IF NOT EXISTS idx_suppliers_code ON suppliers(code);
+    CREATE INDEX IF NOT EXISTS idx_suppliers_name ON suppliers(name);
+    CREATE INDEX IF NOT EXISTS idx_suppliers_active ON suppliers(active);
+    CREATE INDEX IF NOT EXISTS idx_suppliers_trgm_search ON suppliers USING gin ((name || ' ' || code || ' ' || COALESCE(phone, '')) gin_trgm_ops);
+    CREATE INDEX IF NOT EXISTS idx_purchases_purchase_date ON purchases(purchase_date);
+    CREATE INDEX IF NOT EXISTS idx_purchases_created_at ON purchases(created_at);
+    CREATE INDEX IF NOT EXISTS idx_purchases_supplier_id ON purchases(supplier_id);
+    CREATE INDEX IF NOT EXISTS idx_purchases_payment_status ON purchases(payment_status);
+    CREATE INDEX IF NOT EXISTS idx_purchases_status ON purchases(status);
+    CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase_id ON purchase_items(purchase_id);
+    CREATE INDEX IF NOT EXISTS idx_purchase_items_product_id ON purchase_items(product_id);
+    CREATE INDEX IF NOT EXISTS idx_supplier_transactions_supplier_date ON supplier_transactions(supplier_id, transaction_date);
+    CREATE INDEX IF NOT EXISTS idx_supplier_transactions_ref ON supplier_transactions(reference_type, reference_id);
+    CREATE INDEX IF NOT EXISTS idx_supplier_payments_supplier_date ON supplier_payments(supplier_id, payment_date);
+    CREATE INDEX IF NOT EXISTS idx_supplier_payment_allocations_payment_id ON supplier_payment_allocations(payment_id);
+    CREATE INDEX IF NOT EXISTS idx_supplier_payment_allocations_purchase_id ON supplier_payment_allocations(purchase_id);
+    CREATE INDEX IF NOT EXISTS idx_supplier_refunds_supplier_id ON supplier_refunds(supplier_id);
+    CREATE INDEX IF NOT EXISTS idx_supplier_refunds_created ON supplier_refunds(created_at);
   `);
 }

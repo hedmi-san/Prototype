@@ -124,6 +124,25 @@ function handleLogout() {
             <span>Clients & Comptes</span>
           </router-link>
 
+          <router-link to="/purchases" class="nav-item" active-class="active">
+            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+              <path d="M3 6h18" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
+            <span>Achats & Réceptions</span>
+          </router-link>
+
+          <router-link to="/suppliers" class="nav-item" active-class="active">
+            <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="1" y="3" width="15" height="13" rx="1" />
+              <polygon points="16 8 20 8 23 11 23 16 16 16 16 8" />
+              <circle cx="5.5" cy="18.5" r="2.5" />
+              <circle cx="18.5" cy="18.5" r="2.5" />
+            </svg>
+            <span>Fournisseurs</span>
+          </router-link>
+
           <div class="nav-section-title">GESTION & RH</div>
           <router-link to="/products" class="nav-item" active-class="active">
             <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
