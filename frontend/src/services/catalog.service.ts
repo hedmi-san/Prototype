@@ -1,5 +1,5 @@
 import api from './api';
-import type { ApiResponse, Product, ProductQueryParams, PaginatedData } from '../types';
+import type { ApiResponse, Category, Product, ProductQueryParams, PaginatedData } from '../types';
 import { downloadCsvResponse } from '../utils/export';
 
 function normalizePaginatedResponse<T>(data: any): PaginatedData<T> {
@@ -26,6 +26,25 @@ function formatQueryParams(params?: ProductQueryParams): Record<string, any> | u
   }
   return copy;
 }
+
+export const categoryService = {
+  async getCategories(): Promise<Category[]> {
+    const response = await api.get<ApiResponse<Category[]>>('/categories');
+    return response.data.data || [];
+  },
+  async createCategory(data: { name: string; description?: string }): Promise<Category> {
+    const response = await api.post<ApiResponse<Category>>('/categories', data);
+    return response.data.data;
+  },
+  async updateCategory(id: number, data: { name: string; description?: string }): Promise<Category> {
+    const response = await api.put<ApiResponse<Category>>(`/categories/${id}`, data);
+    return response.data.data;
+  },
+  async deleteCategory(id: number): Promise<{ id: number; name: string; unassignedProductsCount: number }> {
+    const response = await api.delete<ApiResponse<{ id: number; name: string; unassignedProductsCount: number }>>(`/categories/${id}`);
+    return response.data.data;
+  },
+};
 
 export const productService = {
   async getProducts(params?: ProductQueryParams): Promise<PaginatedData<Product>> {
@@ -61,7 +80,16 @@ export const productService = {
     const response = await api.patch<ApiResponse<Product>>(`/products/${id}/price`, data);
     return response.data.data;
   },
-  async exportProductsCsv(params?: { search?: string; brand?: string; ids?: number[] | string }): Promise<void> {
+  async bulkAssignCategory(
+    productIds: number[],
+    categoryId: number | null
+  ): Promise<{ updatedCount: number; categoryId: number | null; categoryName: string | null }> {
+    const response = await api.patch<
+      ApiResponse<{ updatedCount: number; categoryId: number | null; categoryName: string | null }>
+    >('/products/bulk-category', { productIds, categoryId });
+    return response.data.data;
+  },
+  async exportProductsCsv(params?: { search?: string; brand?: string; categoryId?: number | string; ids?: number[] | string }): Promise<void> {
     const queryParams: Record<string, any> = { ...params };
     if (Array.isArray(params?.ids)) {
       queryParams.ids = params.ids.join(',');

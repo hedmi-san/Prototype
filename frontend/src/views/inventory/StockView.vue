@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
 import { useProductStore } from '../../stores/product.store';
+import { useCategoryStore } from '../../stores/category.store';
 import { inventoryService } from '../../services/operations.service';
 import type { Stock, StockStatusCounts, Product } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/formatters';
@@ -17,10 +18,12 @@ import ProductImportModal from '../../components/products/ProductImportModal.vue
 
 const authStore = useAuthStore();
 const productStore = useProductStore();
+const categoryStore = useCategoryStore();
 
 const stockList = ref<Stock[]>([]);
 const loading = ref(true);
 const searchQuery = ref('');
+const selectedCategory = ref('');
 const statusFilter = ref<'all' | 'normal' | 'low' | 'out'>('all');
 
 // Selection state
@@ -101,7 +104,7 @@ const isSomeCurrentPageSelected = computed(() => {
 
 onMounted(async () => {
   document.addEventListener('click', onDocumentClick);
-  await fetchStock();
+  await Promise.all([fetchStock(), categoryStore.fetchCategories()]);
 });
 
 onBeforeUnmount(() => {
@@ -127,6 +130,11 @@ watch(statusFilter, async () => {
   await fetchStock();
 });
 
+watch(selectedCategory, async () => {
+  page.value = 1;
+  await fetchStock();
+});
+
 let searchTimeout: any = null;
 function onSearchInput() {
   clearTimeout(searchTimeout);
@@ -148,6 +156,7 @@ async function fetchStock() {
     const res = await inventoryService.getStock({
       status: statusFilter.value !== 'all' ? statusFilter.value : undefined,
       search: searchQuery.value.trim() || undefined,
+      categoryId: selectedCategory.value || undefined,
       page: page.value,
       limit: limit.value,
     });
@@ -199,6 +208,8 @@ function mapStockToProduct(s: Stock): Product {
     reference: s.productReference || '',
     name: s.productName || '',
     brand: s.productBrand || '—',
+    categoryId: s.productCategoryId ?? null,
+    categoryName: s.productCategoryName ?? null,
     purchasePrice: s.productPurchasePrice || 0,
     salePrice: s.productSalePrice || 0,
     unit: s.productUnit || 'PIECE',
@@ -231,6 +242,7 @@ async function getTargetProductsForAction(
   const allRes = await inventoryService.getStock({
     status: statusFilter.value !== 'all' ? statusFilter.value : undefined,
     search: searchQuery.value.trim() || undefined,
+    categoryId: selectedCategory.value || undefined,
     limit: 1000,
   });
   const items = allRes.items.map(mapStockToProduct);
@@ -266,6 +278,7 @@ async function handleExportCsv(scope: 'all' | 'selection') {
       await inventoryService.exportStockCsv({
         status: statusFilter.value !== 'all' ? statusFilter.value : undefined,
         search: searchQuery.value.trim() || undefined,
+        categoryId: selectedCategory.value || undefined,
       });
     }
   } catch (err) {
@@ -568,26 +581,38 @@ async function handleSaveReceipt() {
 
     <!-- Search & Filter Controls -->
     <div class="filter-bar">
-      <div class="search-box">
-        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="8" />
-          <line x1="21" y1="21" x2="16.65" y2="16.65" />
-        </svg>
-        <input
-          v-model="searchQuery"
-          type="text"
-          placeholder="Rechercher par référence, désignation, marque..."
-          class="search-input"
-          @input="onSearchInput"
-        />
-        <button
-          v-if="searchQuery"
-          class="clear-search-btn"
-          title="Effacer la recherche"
-          @click="searchQuery = ''; onSearchInput()"
-        >
-          ✕
-        </button>
+      <div class="filter-controls-left">
+        <div class="search-box">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input
+            v-model="searchQuery"
+            type="text"
+            placeholder="Rechercher par référence, désignation, marque, catégorie..."
+            class="search-input"
+            @input="onSearchInput"
+          />
+          <button
+            v-if="searchQuery"
+            class="clear-search-btn"
+            title="Effacer la recherche"
+            @click="searchQuery = ''; onSearchInput()"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="select-wrapper">
+          <select v-model="selectedCategory" class="filter-select">
+            <option value="">Toutes les catégories</option>
+            <option value="uncategorized">Non catégorisé</option>
+            <option v-for="cat in categoryStore.categories" :key="cat.id" :value="String(cat.id)">
+              {{ cat.name }} ({{ cat.productCount }})
+            </option>
+          </select>
+        </div>
       </div>
 
       <div class="count-badge text-muted font-mono">
@@ -633,6 +658,9 @@ async function handleSaveReceipt() {
           <td class="font-mono font-bold">{{ stock.productReference }}</td>
           <td>
             <strong>{{ stock.productName }}</strong>
+            <div v-if="stock.productCategoryName" class="stock-category-meta">
+              <AppBadge variant="info" size="sm">{{ stock.productCategoryName }}</AppBadge>
+            </div>
           </td>
           <td>
             <div class="font-mono font-bold">{{ formatNumber(stock.physicalQuantity) }}</div>
@@ -1135,6 +1163,41 @@ async function handleSaveReceipt() {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+}
+
+.filter-controls-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.select-wrapper {
+  position: relative;
+}
+
+.filter-select {
+  height: 38px;
+  padding: 8px 12px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.filter-select:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+.stock-category-meta {
+  margin-top: 4px;
 }
 
 .search-box {

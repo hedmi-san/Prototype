@@ -8,9 +8,10 @@ router.get('/stock', authenticate, async (req, res) => {
     try {
         const status = req.query.status?.toLowerCase();
         const search = req.query.search?.trim();
+        const categoryIdParam = req.query.categoryId?.trim();
         const page = Math.max(1, Number(req.query.page) || 1);
         const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 25));
-        const baseWhere = 'FROM stock s JOIN products p ON s.product_id = p.id';
+        const baseWhere = 'FROM stock s JOIN products p ON s.product_id = p.id LEFT JOIN categories c ON p.category_id = c.id';
         // Calculate aggregated counts for status tabs
         const countsSql = `
       SELECT 
@@ -58,9 +59,22 @@ router.get('/stock', authenticate, async (req, res) => {
                 const p1 = filteredParams.length + 1;
                 const p2 = filteredParams.length + 2;
                 const p3 = filteredParams.length + 3;
-                filteredWhereClauses.push(`(p.name ILIKE $${p1} OR p.reference ILIKE $${p2} OR p.brand ILIKE $${p3})`);
+                const p4 = filteredParams.length + 4;
+                filteredWhereClauses.push(`(p.name ILIKE $${p1} OR p.reference ILIKE $${p2} OR p.brand ILIKE $${p3} OR COALESCE(c.name, '') ILIKE $${p4})`);
                 const term = `%${search}%`;
-                filteredParams.push(term, term, term);
+                filteredParams.push(term, term, term, term);
+            }
+            if (categoryIdParam && categoryIdParam !== 'all') {
+                if (categoryIdParam === 'uncategorized' || categoryIdParam === 'none') {
+                    filteredWhereClauses.push('p.category_id IS NULL');
+                }
+                else {
+                    const parsedCatId = Number(categoryIdParam);
+                    if (Number.isInteger(parsedCatId) && parsedCatId > 0) {
+                        filteredParams.push(parsedCatId);
+                        filteredWhereClauses.push(`p.category_id = $${filteredParams.length}`);
+                    }
+                }
             }
         }
         const filteredWhereSql = filteredWhereClauses.length > 0 ? ` WHERE ${filteredWhereClauses.join(' AND ')}` : '';
@@ -77,6 +91,7 @@ router.get('/stock', authenticate, async (req, res) => {
         const selectSql = `
       SELECT s.id,
              s.product_id, p.name as product_name, p.reference as product_reference, p.brand as product_brand, p.unit as product_unit,
+             p.category_id as product_category_id, c.name as product_category_name,
              p.box_size as product_box_size,
              s.physical_quantity,
              s.physical_quantity as available_quantity,
@@ -97,6 +112,8 @@ router.get('/stock', authenticate, async (req, res) => {
             productReference: row.product_reference,
             productBrand: row.product_brand,
             brand: row.product_brand,
+            productCategoryId: row.product_category_id !== null && row.product_category_id !== undefined ? Number(row.product_category_id) : null,
+            productCategoryName: row.product_category_name || null,
             productUnit: row.product_unit,
             productBoxSize: Number(row.product_box_size || 0),
             boxCount: Number(row.product_box_size) > 0 ? Math.floor(Number(row.physical_quantity) / Number(row.product_box_size)) : 0,
@@ -131,10 +148,12 @@ router.get('/export/csv', authenticate, async (req, res) => {
         const status = req.query.status?.toLowerCase();
         const lowStock = req.query.lowStock === 'true';
         const search = req.query.search?.trim();
+        const categoryIdParam = req.query.categoryId?.trim();
         const idsParam = req.query.ids?.trim();
         let sql = `
       SELECT s.id,
              s.product_id, p.name as product_name, p.reference as product_reference, p.brand,
+             c.name as category_name,
              p.box_size,
              s.physical_quantity,
              s.physical_quantity as available_quantity,
@@ -143,6 +162,7 @@ router.get('/export/csv', authenticate, async (req, res) => {
              p.min_stock_alert, s.updated_at
       FROM stock s
       JOIN products p ON s.product_id = p.id
+      LEFT JOIN categories c ON p.category_id = c.id
     `;
         const whereClauses = [];
         const params = [];
@@ -172,9 +192,22 @@ router.get('/export/csv', authenticate, async (req, res) => {
                 const p1 = params.length + 1;
                 const p2 = params.length + 2;
                 const p3 = params.length + 3;
-                whereClauses.push(`(p.name ILIKE $${p1} OR p.reference ILIKE $${p2} OR p.brand ILIKE $${p3})`);
+                const p4 = params.length + 4;
+                whereClauses.push(`(p.name ILIKE $${p1} OR p.reference ILIKE $${p2} OR p.brand ILIKE $${p3} OR COALESCE(c.name, '') ILIKE $${p4})`);
                 const term = `%${search}%`;
-                params.push(term, term, term);
+                params.push(term, term, term, term);
+            }
+            if (categoryIdParam && categoryIdParam !== 'all') {
+                if (categoryIdParam === 'uncategorized' || categoryIdParam === 'none') {
+                    whereClauses.push('p.category_id IS NULL');
+                }
+                else {
+                    const parsedCatId = Number(categoryIdParam);
+                    if (Number.isInteger(parsedCatId) && parsedCatId > 0) {
+                        params.push(parsedCatId);
+                        whereClauses.push(`p.category_id = $${params.length}`);
+                    }
+                }
             }
         }
         if (whereClauses.length > 0) {
@@ -187,6 +220,7 @@ router.get('/export/csv', authenticate, async (req, res) => {
             { header: 'Référence', key: 'product_reference' },
             { header: 'Désignation', key: 'product_name' },
             { header: 'Marque', key: 'brand' },
+            { header: 'Catégorie', key: 'category_name', format: (r) => r.category_name || 'Non catégorisé' },
             { header: 'Colisage (Pcs/Carton)', key: 'box_size', format: (r) => (r.box_size ? String(r.box_size) : '—') },
             { header: 'Nombre de Cartons', format: (r) => (r.box_size > 0 ? String(Math.floor(r.physical_quantity / r.box_size)) : '—') },
             { header: 'Quantité en Stock', key: 'physical_quantity' },

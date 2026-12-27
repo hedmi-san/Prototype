@@ -18,11 +18,22 @@ export interface AuthResponse {
   role: RoleType;
 }
 
+export interface Category {
+  id: number;
+  name: string;
+  description?: string;
+  productCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Product {
   id: number;
   reference: string;
   name: string;
   brand: string;
+  categoryId?: number | null;
+  categoryName?: string | null;
   description?: string;
   purchasePrice: number;
   salePrice: number;
@@ -42,6 +53,8 @@ export interface Stock {
   productReference: string;
   productName: string;
   productBrand: string;
+  productCategoryId?: number | null;
+  productCategoryName?: string | null;
   productUnit: string;
   productBoxSize?: number;
   boxCount?: number;
@@ -471,13 +484,14 @@ export interface PaginationParams {
   startDate?: string;
   endDate?: string;
   search?: string;
+  categoryId?: number | string;
   status?: string;
   type?: string;
   action?: string;
   ids?: number[] | string;
 }
 
-export type ProductSortBy = 'name' | 'salePrice' | 'purchasePrice' | 'reference' | 'brand' | 'createdAt' | 'id';
+export type ProductSortBy = 'name' | 'salePrice' | 'purchasePrice' | 'reference' | 'brand' | 'category' | 'createdAt' | 'id';
 export type SortOrder = 'asc' | 'desc';
 
 export interface ProductQueryParams {
@@ -485,6 +499,7 @@ export interface ProductQueryParams {
   limit?: number;
   search?: string;
   brand?: string;
+  categoryId?: number | string;
   sortBy?: ProductSortBy;
   sortOrder?: SortOrder;
   all?: boolean;

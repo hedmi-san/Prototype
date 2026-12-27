@@ -2,6 +2,8 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useAuthStore } from '../../stores/auth.store';
 import { useCompanyStore } from '../../stores/company.store';
+import { useCategoryStore } from '../../stores/category.store';
+import { useProductStore } from '../../stores/product.store';
 import { productService } from '../../services/catalog.service';
 import type { Product, ProductSortBy, SortOrder } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
@@ -13,15 +15,24 @@ import AppInput from '../../components/common/AppInput.vue';
 import AppPagination from '../../components/common/AppPagination.vue';
 import ProductDocumentModal from '../../components/products/ProductDocumentModal.vue';
 import ProductImportModal from '../../components/products/ProductImportModal.vue';
+import CategoryManagerModal from '../../components/products/CategoryManagerModal.vue';
+import BulkCategoryModal from '../../components/products/BulkCategoryModal.vue';
 
 const authStore = useAuthStore();
 const companyStore = useCompanyStore();
+const categoryStore = useCategoryStore();
+const productStore = useProductStore();
 const products = ref<Product[]>([]);
 const loading = ref(true);
 const searchQuery = ref('');
 const selectedBrand = ref('');
+const selectedCategory = ref('');
 const sortBy = ref<ProductSortBy>('name');
 const sortOrder = ref<SortOrder>('asc');
+
+// Category modals state
+const showCategoryManager = ref(false);
+const showBulkCategoryModal = ref(false);
 
 // Selection state
 const selectedProductIds = ref<Set<number>>(new Set());
@@ -50,6 +61,7 @@ const productForm = ref({
   reference: '',
   name: '',
   brand: '',
+  categoryId: '' as string,
   purchasePrice: 0,
   salePrice: 0,
   facturePrice: null as number | null,
@@ -73,6 +85,20 @@ const showImportModal = ref(false);
 function onImportSuccess() {
   fetchProducts();
   fetchBrands();
+  categoryStore.fetchCategories(true);
+  productStore.fetchProducts(true);
+}
+
+function onCategoriesChanged(payload?: { deletedCategoryId?: number }) {
+  if (payload?.deletedCategoryId && selectedCategory.value === String(payload.deletedCategoryId)) {
+    selectedCategory.value = '';
+  }
+  fetchProducts();
+}
+
+function onBulkCategorySuccess() {
+  clearSelection();
+  fetchProducts();
 }
 
 // Computed selection helpers
@@ -93,7 +119,7 @@ onMounted(async () => {
   window.addEventListener('focus', handleWindowFocus);
   document.addEventListener('visibilitychange', handleWindowFocus);
   document.addEventListener('click', onDocumentClick);
-  await Promise.all([fetchProducts(), fetchBrands()]);
+  await Promise.all([fetchProducts(), fetchBrands(), categoryStore.fetchCategories()]);
 });
 
 onBeforeUnmount(() => {
@@ -116,9 +142,10 @@ function onDocumentClick(event: MouseEvent) {
 }
 
 function handleWindowFocus() {
-  if (document.visibilityState === 'visible' && !showProductModal.value) {
+  if (document.visibilityState === 'visible' && !showProductModal.value && !showCategoryManager.value && !showBulkCategoryModal.value) {
     fetchProducts(false);
     fetchBrands();
+    categoryStore.fetchCategories(true);
   }
 }
 
@@ -143,6 +170,7 @@ async function fetchProducts(showLoading = true) {
       limit: limit.value,
       search: searchQuery.value.trim() || undefined,
       brand: selectedBrand.value || undefined,
+      categoryId: selectedCategory.value || undefined,
       sortBy: sortBy.value,
       sortOrder: sortOrder.value,
     });
@@ -184,6 +212,11 @@ watch(selectedBrand, async () => {
   await fetchProducts();
 });
 
+watch(selectedCategory, async () => {
+  page.value = 1;
+  await fetchProducts();
+});
+
 function onSortDropdownChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value;
   const [newSortBy, newSortOrder] = value.split('_') as [ProductSortBy, SortOrder];
@@ -213,6 +246,7 @@ function onPageChange(payload: { page: number; limit: number }) {
 function resetFilters() {
   searchQuery.value = '';
   selectedBrand.value = '';
+  selectedCategory.value = '';
   sortBy.value = 'name';
   sortOrder.value = 'asc';
   page.value = 1;
@@ -265,6 +299,7 @@ async function getTargetProductsForAction(
   const allRes = await productService.getAllProducts({
     search: searchQuery.value.trim() || undefined,
     brand: selectedBrand.value || undefined,
+    categoryId: selectedCategory.value || undefined,
     sortBy: sortBy.value,
     sortOrder: sortOrder.value,
   });
@@ -301,6 +336,7 @@ async function handleExportCsv(scope: 'all' | 'selection') {
       await productService.exportProductsCsv({
         search: searchQuery.value.trim() || undefined,
         brand: selectedBrand.value || undefined,
+        categoryId: selectedCategory.value || undefined,
       });
     }
   } catch (err) {
@@ -334,6 +370,7 @@ function openCreateModal() {
     reference: '',
     name: '',
     brand: companyStore.profile.defaultBrand || '',
+    categoryId: '',
     purchasePrice: 0,
     salePrice: 0,
     facturePrice: null,
@@ -350,6 +387,7 @@ function openEditModal(product: Product) {
     reference: product.reference,
     name: product.name,
     brand: product.brand,
+    categoryId: product.categoryId ? String(product.categoryId) : '',
     purchasePrice: product.purchasePrice,
     salePrice: product.salePrice,
     facturePrice: product.facturePrice ?? null,
@@ -368,6 +406,7 @@ async function handleSaveProduct() {
       brand: (productForm.value.brand && productForm.value.brand.trim())
         ? productForm.value.brand.trim()
         : (companyStore.profile.defaultBrand || ''),
+      categoryId: productForm.value.categoryId ? Number(productForm.value.categoryId) : null,
       boxSize: Math.max(0, Number(productForm.value.boxSize) || 0),
       minStockAlert: Math.max(0, Math.floor(Number(productForm.value.minStockAlert) || 0)),
     };
@@ -377,7 +416,12 @@ async function handleSaveProduct() {
       await productService.createProduct(payload);
     }
     showProductModal.value = false;
-    await Promise.all([fetchProducts(), fetchBrands()]);
+    await Promise.all([
+      fetchProducts(),
+      fetchBrands(),
+      categoryStore.fetchCategories(true),
+      productStore.fetchProducts(true),
+    ]);
   } catch (err) {
     console.error('Failed to save product', err);
   } finally {
@@ -447,6 +491,20 @@ async function handleSaveProduct() {
           </div>
         </div>
 
+        <!-- Manage Categories Action -->
+        <AppButton
+          v-if="authStore.isAdmin || authStore.isManager"
+          variant="secondary"
+          title="Ajouter, modifier, supprimer des catégories et classer les produits"
+          @click="showCategoryManager = true"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+            <line x1="7" y1="7" x2="7.01" y2="7" />
+          </svg>
+          <span>Catégories</span>
+        </AppButton>
+
         <!-- Import Excel Action -->
         <AppButton
           v-if="authStore.isAdmin || authStore.isManager"
@@ -483,6 +541,19 @@ async function handleSaveProduct() {
       </div>
 
       <div class="selection-controls">
+        <button
+          v-if="authStore.isAdmin || authStore.isManager"
+          type="button"
+          class="selection-actions-btn selection-classify-btn"
+          @click="showBulkCategoryModal = true"
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+            <line x1="7" y1="7" x2="7.01" y2="7" />
+          </svg>
+          <span>Classer par catégorie</span>
+        </button>
+
         <div class="dropdown-container">
           <button
             type="button"
@@ -575,11 +646,24 @@ async function handleSaveProduct() {
           </select>
         </div>
 
+        <!-- Category Filter Dropdown -->
+        <div class="select-wrapper">
+          <select v-model="selectedCategory" class="filter-select">
+            <option value="">Toutes les catégories</option>
+            <option value="uncategorized">Non catégorisé</option>
+            <option v-for="cat in categoryStore.categories" :key="cat.id" :value="String(cat.id)">
+              {{ cat.name }} ({{ cat.productCount }})
+            </option>
+          </select>
+        </div>
+
         <!-- Quick Sort Dropdown -->
         <div class="select-wrapper">
           <select :value="`${sortBy}_${sortOrder}`" class="filter-select sort-select" @change="onSortDropdownChange">
             <option value="name_asc">Nom : A ➔ Z</option>
             <option value="name_desc">Nom : Z ➔ A</option>
+            <option value="category_asc">Catégorie : A ➔ Z</option>
+            <option value="category_desc">Catégorie : Z ➔ A</option>
             <option value="salePrice_asc">Prix Vente : Moins cher ➔ Plus cher</option>
             <option value="salePrice_desc">Prix Vente : Plus cher ➔ Moins cher</option>
             <option value="purchasePrice_asc">Prix Achat : Moins cher ➔ Plus cher</option>
@@ -591,7 +675,7 @@ async function handleSaveProduct() {
         </div>
 
         <button
-          v-if="searchQuery || selectedBrand || sortBy !== 'name' || sortOrder !== 'asc'"
+          v-if="searchQuery || selectedBrand || selectedCategory || sortBy !== 'name' || sortOrder !== 'asc'"
           class="reset-filters-btn"
           title="Réinitialiser les filtres et le tri"
           @click="resetFilters"
@@ -610,7 +694,7 @@ async function handleSaveProduct() {
     </div>
 
     <!-- Products Table -->
-    <AppTable :loading="loading" :empty="!products.length" empty-text="Aucun produit trouvé" :columns-count="8">
+    <AppTable :loading="loading" :empty="!products.length" empty-text="Aucun produit trouvé" :columns-count="9">
       <template #header>
         <th class="col-checkbox">
           <input
@@ -649,6 +733,17 @@ async function handleSaveProduct() {
             <span>Marque</span>
             <span class="sort-indicator">
               <template v-if="sortBy === 'brand'">
+                {{ sortOrder === 'asc' ? '▲' : '▼' }}
+              </template>
+              <template v-else>▲▼</template>
+            </span>
+          </button>
+        </th>
+        <th>
+          <button class="th-sort-btn" @click="toggleSort('category')">
+            <span>Catégorie</span>
+            <span class="sort-indicator">
+              <template v-if="sortBy === 'category'">
                 {{ sortOrder === 'asc' ? '▲' : '▼' }}
               </template>
               <template v-else>▲▼</template>
@@ -710,6 +805,10 @@ async function handleSaveProduct() {
           </td>
           <td>
             <AppBadge variant="neutral" size="sm">{{ product.brand }}</AppBadge>
+          </td>
+          <td>
+            <AppBadge v-if="product.categoryName" variant="info" size="sm">{{ product.categoryName }}</AppBadge>
+            <span v-else class="text-muted">—</span>
           </td>
           <td class="font-mono">{{ formatCurrency(product.purchasePrice) }}</td>
           <td class="font-mono font-bold">{{ formatCurrency(product.salePrice) }}</td>
@@ -780,6 +879,15 @@ async function handleSaveProduct() {
           label="Marque / Fabricant"
           placeholder="Ex: Marque"
         />
+        <div class="modal-select-group">
+          <label class="modal-select-label" for="product-category-select">Catégorie</label>
+          <select id="product-category-select" v-model="productForm.categoryId" class="modal-select">
+            <option value="">Aucune / Non catégorisé</option>
+            <option v-for="cat in categoryStore.categories" :key="cat.id" :value="String(cat.id)">
+              {{ cat.name }}
+            </option>
+          </select>
+        </div>
         <div class="form-row">
           <AppInput
             v-model="productForm.purchasePrice"
@@ -839,6 +947,19 @@ async function handleSaveProduct() {
     <ProductImportModal
       v-model="showImportModal"
       @success="onImportSuccess"
+    />
+
+    <!-- Category Manager Modal -->
+    <CategoryManagerModal
+      v-model="showCategoryManager"
+      @changed="onCategoriesChanged"
+    />
+
+    <!-- Bulk Classify Selected Products Modal -->
+    <BulkCategoryModal
+      v-model="showBulkCategoryModal"
+      :product-ids="Array.from(selectedProductIds)"
+      @success="onBulkCategorySuccess"
     />
   </div>
 </template>
@@ -1270,5 +1391,46 @@ async function handleSaveProduct() {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.modal-select-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.modal-select-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.modal-select {
+  width: 100%;
+  height: 38px;
+  padding: 8px 12px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  cursor: pointer;
+}
+
+.modal-select:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+.selection-classify-btn {
+  background-color: #2563eb;
+  border-color: #3b82f6;
+}
+
+.selection-classify-btn:hover:not(:disabled) {
+  background-color: #1d4ed8;
+  border-color: #60a5fa;
 }
 </style>

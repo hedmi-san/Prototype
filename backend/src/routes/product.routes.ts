@@ -6,6 +6,43 @@ import { authenticate, requireRole, AuthRequest, logAudit } from '../middleware/
 
 const router = Router();
 
+function mapProductRow(p: any) {
+  return {
+    id: p.id,
+    reference: p.reference,
+    name: p.name,
+    brand: p.brand,
+    categoryId: p.category_id !== null && p.category_id !== undefined ? Number(p.category_id) : null,
+    categoryName: p.category_name || null,
+    description: p.description,
+    purchasePrice: Number(p.purchase_price),
+    salePrice: Number(p.sale_price),
+    facturePrice: p.facture_price !== null && p.facture_price !== undefined ? Number(p.facture_price) : null,
+    minStockAlert: p.min_stock_alert,
+    unit: p.unit,
+    boxSize: Number(p.box_size || 0),
+    tva: Number(p.tva !== undefined && p.tva !== null ? p.tva : 19),
+    active: Boolean(p.active),
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+  };
+}
+
+async function resolveValidCategory(rawCategoryId: any): Promise<{ categoryId: number | null; categoryName: string | null } | { error: string }> {
+  if (rawCategoryId === undefined || rawCategoryId === null || rawCategoryId === '') {
+    return { categoryId: null, categoryName: null };
+  }
+  const parsed = Number(rawCategoryId);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return { error: 'Invalid categoryId' };
+  }
+  const catRes = await query('SELECT id, name FROM categories WHERE id = $1', [parsed]);
+  if (!catRes.rows[0]) {
+    return { error: `Category not found with id ${parsed}` };
+  }
+  return { categoryId: Number(catRes.rows[0].id), categoryName: catRes.rows[0].name };
+}
+
 router.get('/brands', authenticate, async (req: AuthRequest, res) => {
   try {
     const result = await query(
@@ -26,6 +63,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
 
     const search = (req.query.search as string | undefined)?.trim();
     const brand = (req.query.brand as string | undefined)?.trim();
+    const categoryIdParam = (req.query.categoryId as string | undefined)?.trim();
     const idsParam = (req.query.ids as string | undefined)?.trim();
     const sortBy = (req.query.sortBy as string | undefined)?.trim();
     const sortOrder = (req.query.sortOrder as string | undefined)?.toLowerCase() === 'desc' ? 'DESC' : 'ASC';
@@ -44,7 +82,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
       if (parsedIds.length > 0) {
         hasExplicitIds = true;
         params.push(parsedIds);
-        whereClauses.push(`id = ANY($${params.length}::int[])`);
+        whereClauses.push(`p.id = ANY($${params.length}::int[])`);
       }
     }
 
@@ -53,43 +91,50 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
         const p1 = params.length + 1;
         const p2 = params.length + 2;
         const p3 = params.length + 3;
-        whereClauses.push(`(reference ILIKE $${p1} OR name ILIKE $${p2} OR brand ILIKE $${p3})`);
+        const p4 = params.length + 4;
+        whereClauses.push(`(p.reference ILIKE $${p1} OR p.name ILIKE $${p2} OR p.brand ILIKE $${p3} OR COALESCE(c.name, '') ILIKE $${p4})`);
         const term = `%${search}%`;
-        params.push(term, term, term);
+        params.push(term, term, term, term);
       }
 
       if (brand && brand !== 'all') {
         params.push(brand);
-        whereClauses.push(`brand = $${params.length}`);
+        whereClauses.push(`p.brand = $${params.length}`);
+      }
+
+      if (categoryIdParam && categoryIdParam !== 'all') {
+        if (categoryIdParam === 'uncategorized' || categoryIdParam === 'none') {
+          whereClauses.push('p.category_id IS NULL');
+        } else {
+          const parsedCatId = Number(categoryIdParam);
+          if (Number.isInteger(parsedCatId) && parsedCatId > 0) {
+            params.push(parsedCatId);
+            whereClauses.push(`p.category_id = $${params.length}`);
+          }
+        }
       }
     }
 
+    const fromJoinSql = 'FROM products p LEFT JOIN categories c ON p.category_id = c.id';
     const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
 
     if (isAll) {
-      const allSql = `SELECT * FROM products ${whereSql} ORDER BY name ASC, id ASC`;
+      let allOrderSql = 'ORDER BY p.name ASC, p.id ASC';
+      if (sortBy === 'name') allOrderSql = `ORDER BY p.name ${sortOrder}, p.id ASC`;
+      else if (sortBy === 'salePrice') allOrderSql = `ORDER BY p.sale_price ${sortOrder}, p.id ASC`;
+      else if (sortBy === 'purchasePrice') allOrderSql = `ORDER BY p.purchase_price ${sortOrder}, p.id ASC`;
+      else if (sortBy === 'reference') allOrderSql = `ORDER BY p.reference ${sortOrder}, p.id ASC`;
+      else if (sortBy === 'brand') allOrderSql = `ORDER BY p.brand ${sortOrder}, p.id ASC`;
+      else if (sortBy === 'category') allOrderSql = `ORDER BY COALESCE(LOWER(c.name), '') ${sortOrder}, p.name ASC, p.id ASC`;
+      else if (sortBy === 'createdAt') allOrderSql = `ORDER BY p.created_at ${sortOrder}, p.id ASC`;
+
+      const allSql = `SELECT p.*, c.name AS category_name ${fromJoinSql} ${whereSql} ${allOrderSql}`;
       const result = await query(allSql, params);
-      const products = result.rows.map((p: any) => ({
-        id: p.id,
-        reference: p.reference,
-        name: p.name,
-        brand: p.brand,
-        description: p.description,
-        purchasePrice: Number(p.purchase_price),
-        salePrice: Number(p.sale_price),
-        facturePrice: p.facture_price !== null && p.facture_price !== undefined ? Number(p.facture_price) : null,
-        minStockAlert: p.min_stock_alert,
-        unit: p.unit,
-        boxSize: Number(p.box_size || 0),
-        tva: Number(p.tva !== undefined && p.tva !== null ? p.tva : 19),
-        active: Boolean(p.active),
-        createdAt: p.created_at,
-        updatedAt: p.updated_at,
-      }));
+      const products = result.rows.map(mapProductRow);
       return sendSuccess(res, products);
     }
 
-    const countSql = `SELECT COUNT(*) as count FROM products ${whereSql}`;
+    const countSql = `SELECT COUNT(*) as count ${fromJoinSql} ${whereSql}`;
     const countRes = await query(countSql, params);
     const total = Number(countRes.rows[0]?.count || 0);
     const effectiveLimit = hasExplicitIds && !req.query.limit
@@ -98,45 +143,29 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const effectiveOffset = (page - 1) * effectiveLimit;
     const totalPages = Math.ceil(total / effectiveLimit) || 1;
 
-    let orderColumn = 'id';
-    if (sortBy === 'name') orderColumn = 'name';
-    else if (sortBy === 'salePrice') orderColumn = 'sale_price';
-    else if (sortBy === 'purchasePrice') orderColumn = 'purchase_price';
-    else if (sortBy === 'reference') orderColumn = 'reference';
-    else if (sortBy === 'brand') orderColumn = 'brand';
-    else if (sortBy === 'createdAt') orderColumn = 'created_at';
-
-    const orderSql = `ORDER BY ${orderColumn} ${sortOrder}, id ASC`;
+    let orderSql = `ORDER BY p.id ${sortOrder}, p.id ASC`;
+    if (sortBy === 'name') orderSql = `ORDER BY p.name ${sortOrder}, p.id ASC`;
+    else if (sortBy === 'salePrice') orderSql = `ORDER BY p.sale_price ${sortOrder}, p.id ASC`;
+    else if (sortBy === 'purchasePrice') orderSql = `ORDER BY p.purchase_price ${sortOrder}, p.id ASC`;
+    else if (sortBy === 'reference') orderSql = `ORDER BY p.reference ${sortOrder}, p.id ASC`;
+    else if (sortBy === 'brand') orderSql = `ORDER BY p.brand ${sortOrder}, p.id ASC`;
+    else if (sortBy === 'category') orderSql = `ORDER BY COALESCE(LOWER(c.name), '') ${sortOrder}, p.name ASC, p.id ASC`;
+    else if (sortBy === 'createdAt') orderSql = `ORDER BY p.created_at ${sortOrder}, p.id ASC`;
 
     const selectParams = [...params, effectiveLimit, effectiveOffset];
     const limitParamIdx = selectParams.length - 1;
     const offsetParamIdx = selectParams.length;
 
     const selectSql = `
-      SELECT * FROM products
+      SELECT p.*, c.name AS category_name
+      ${fromJoinSql}
       ${whereSql}
       ${orderSql}
       LIMIT $${limitParamIdx} OFFSET $${offsetParamIdx}
     `;
 
     const result = await query(selectSql, selectParams);
-    const items = result.rows.map((p: any) => ({
-      id: p.id,
-      reference: p.reference,
-      name: p.name,
-      brand: p.brand,
-      description: p.description,
-      purchasePrice: Number(p.purchase_price),
-      salePrice: Number(p.sale_price),
-      facturePrice: p.facture_price !== null && p.facture_price !== undefined ? Number(p.facture_price) : null,
-      minStockAlert: p.min_stock_alert,
-      unit: p.unit,
-      boxSize: Number(p.box_size || 0),
-      tva: Number(p.tva !== undefined && p.tva !== null ? p.tva : 19),
-      active: Boolean(p.active),
-      createdAt: p.created_at,
-      updatedAt: p.updated_at,
-    }));
+    const items = result.rows.map(mapProductRow);
 
     return sendSuccess(res, {
       items,
@@ -156,9 +185,10 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
   try {
     const search = (req.query.search as string | undefined)?.trim();
     const brand = (req.query.brand as string | undefined)?.trim();
+    const categoryIdParam = (req.query.categoryId as string | undefined)?.trim();
     const idsParam = (req.query.ids as string | undefined)?.trim();
 
-    let sql = 'SELECT * FROM products';
+    let sql = 'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id';
     const whereClauses: string[] = [];
     const params: any[] = [];
     let hasExplicitIds = false;
@@ -172,7 +202,7 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
       if (parsedIds.length > 0) {
         hasExplicitIds = true;
         params.push(parsedIds);
-        whereClauses.push(`id = ANY($${params.length}::int[])`);
+        whereClauses.push(`p.id = ANY($${params.length}::int[])`);
       }
     }
 
@@ -181,14 +211,27 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
         const p1 = params.length + 1;
         const p2 = params.length + 2;
         const p3 = params.length + 3;
-        whereClauses.push(`(reference ILIKE $${p1} OR name ILIKE $${p2} OR brand ILIKE $${p3})`);
+        const p4 = params.length + 4;
+        whereClauses.push(`(p.reference ILIKE $${p1} OR p.name ILIKE $${p2} OR p.brand ILIKE $${p3} OR COALESCE(c.name, '') ILIKE $${p4})`);
         const term = `%${search}%`;
-        params.push(term, term, term);
+        params.push(term, term, term, term);
       }
 
       if (brand && brand !== 'all') {
         params.push(brand);
-        whereClauses.push(`brand = $${params.length}`);
+        whereClauses.push(`p.brand = $${params.length}`);
+      }
+
+      if (categoryIdParam && categoryIdParam !== 'all') {
+        if (categoryIdParam === 'uncategorized' || categoryIdParam === 'none') {
+          whereClauses.push('p.category_id IS NULL');
+        } else {
+          const parsedCatId = Number(categoryIdParam);
+          if (Number.isInteger(parsedCatId) && parsedCatId > 0) {
+            params.push(parsedCatId);
+            whereClauses.push(`p.category_id = $${params.length}`);
+          }
+        }
       }
     }
 
@@ -196,7 +239,7 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
       sql += ' WHERE ' + whereClauses.join(' AND ');
     }
 
-    sql += ' ORDER BY name ASC, id ASC';
+    sql += ' ORDER BY p.name ASC, p.id ASC';
 
     const result = await query(sql, params);
     const products = result.rows;
@@ -206,6 +249,7 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
       { header: 'Référence', key: 'reference' },
       { header: 'Désignation', key: 'name' },
       { header: 'Marque', key: 'brand' },
+      { header: 'Catégorie', key: 'category_name', format: (p) => p.category_name || 'Non catégorisé' },
       { header: 'Prix Achat (DZD)', key: 'purchase_price' },
       { header: 'Prix Vente (DZD)', key: 'sale_price' },
       { header: 'Stock Min Alerte', key: 'min_stock_alert' },
@@ -224,31 +268,77 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
   }
 });
 
+router.patch('/bulk-category', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
+  try {
+    const rawProductIds = req.body?.productIds;
+    if (!Array.isArray(rawProductIds) || rawProductIds.length === 0) {
+      return sendError(res, 'productIds array is required and must not be empty', 400);
+    }
+
+    const uniqueIds = Array.from(
+      new Set(
+        rawProductIds
+          .map((id: any) => Number(id))
+          .filter((id: number) => Number.isInteger(id) && id > 0)
+      )
+    );
+
+    if (uniqueIds.length === 0) {
+      return sendError(res, 'No valid productIds provided', 400);
+    }
+    if (uniqueIds.length > 1000) {
+      return sendError(res, 'Cannot bulk classify more than 1,000 products at once', 400);
+    }
+
+    const resolved = await resolveValidCategory(req.body?.categoryId);
+    if ('error' in resolved) {
+      return sendError(res, resolved.error, 400);
+    }
+
+    const updateRes = await query(
+      `UPDATE products
+       SET category_id = $1, updated_at = NOW()
+       WHERE id = ANY($2::int[])
+       RETURNING id`,
+      [resolved.categoryId, uniqueIds]
+    );
+
+    const updatedCount = updateRes.rowCount || 0;
+    const targetLabel = resolved.categoryName ? `"${resolved.categoryName}"` : 'Non catégorisé';
+    await logAudit(
+      req.user,
+      'PRODUCTS_BULK_CATEGORY_UPDATED',
+      'PRODUCT',
+      resolved.categoryId ?? 'UNCATEGORIZED',
+      `Assigned ${updatedCount} product(s) to category ${targetLabel}`
+    );
+
+    return sendSuccess(
+      res,
+      {
+        updatedCount,
+        categoryId: resolved.categoryId,
+        categoryName: resolved.categoryName,
+      },
+      'Products classified successfully'
+    );
+  } catch (err: any) {
+    return sendError(res, err.message, 500);
+  }
+});
+
 router.get('/:id', authenticate, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
-    const result = await query('SELECT * FROM products WHERE id = $1', [id]);
+    const result = await query(
+      'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = $1',
+      [id]
+    );
     const p = result.rows[0];
     if (!p) {
       return sendError(res, `Product not found with id ${id}`, 404);
     }
-    return sendSuccess(res, {
-      id: p.id,
-      reference: p.reference,
-      name: p.name,
-      brand: p.brand,
-      description: p.description,
-      purchasePrice: Number(p.purchase_price),
-      salePrice: Number(p.sale_price),
-      facturePrice: p.facture_price !== null && p.facture_price !== undefined ? Number(p.facture_price) : null,
-      minStockAlert: p.min_stock_alert,
-      unit: p.unit,
-      boxSize: Number(p.box_size || 0),
-      tva: Number(p.tva !== undefined && p.tva !== null ? p.tva : 19),
-      active: Boolean(p.active),
-      createdAt: p.created_at,
-      updatedAt: p.updated_at,
-    });
+    return sendSuccess(res, mapProductRow(p));
   } catch (err: any) {
     return sendError(res, err.message, 500);
   }
@@ -256,9 +346,14 @@ router.get('/:id', authenticate, async (req: AuthRequest, res) => {
 
 router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
   try {
-    const { reference, name, brand, description, purchasePrice, salePrice, facturePrice, minStockAlert, unit, boxSize, tva } = req.body;
+    const { reference, name, brand, categoryId, description, purchasePrice, salePrice, facturePrice, minStockAlert, unit, boxSize, tva } = req.body;
     if (!reference || !name || purchasePrice === undefined || salePrice === undefined) {
       return sendError(res, 'Reference, name, purchasePrice, and salePrice are required', 400);
+    }
+
+    const resolvedCategory = await resolveValidCategory(categoryId);
+    if ('error' in resolvedCategory) {
+      return sendError(res, resolvedCategory.error, 400);
     }
 
     const companyRes = await query('SELECT default_brand FROM company_settings WHERE id = 1');
@@ -276,13 +371,14 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: Auth
     const validFacturePrice = facturePrice !== undefined && facturePrice !== null && facturePrice !== '' ? Number(facturePrice) : null;
 
     const insertRes = await query(`
-      INSERT INTO products (reference, name, brand, description, purchase_price, sale_price, facture_price, min_stock_alert, unit, box_size, tva, active)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE)
+      INSERT INTO products (reference, name, brand, category_id, description, purchase_price, sale_price, facture_price, min_stock_alert, unit, box_size, tva, active)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, TRUE)
       RETURNING *
     `, [
       reference,
       name,
       validBrand,
+      resolvedCategory.categoryId,
       description || '',
       Number(purchasePrice),
       Number(salePrice),
@@ -296,21 +392,12 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: Auth
     const p = insertRes.rows[0];
     await logAudit(req.user, 'PRODUCT_CREATED', 'PRODUCT', p.id, `Created product ${name} (${reference})`);
 
-    return sendSuccess(res, {
-      id: p.id,
-      reference: p.reference,
-      name: p.name,
-      brand: p.brand,
-      description: p.description,
-      purchasePrice: Number(p.purchase_price),
-      salePrice: Number(p.sale_price),
-      facturePrice: p.facture_price !== null && p.facture_price !== undefined ? Number(p.facture_price) : null,
-      minStockAlert: p.min_stock_alert,
-      unit: p.unit,
-      boxSize: Number(p.box_size || 0),
-      tva: Number(p.tva),
-      active: Boolean(p.active),
-    }, 'Product created successfully', 201);
+    return sendSuccess(
+      res,
+      mapProductRow({ ...p, category_name: resolvedCategory.categoryName }),
+      'Product created successfully',
+      201
+    );
   } catch (err: any) {
     return sendError(res, err.message, 500);
   }
@@ -330,28 +417,20 @@ router.patch('/:id/price', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUN
     const updatedPurchase = purchasePrice !== undefined ? Number(purchasePrice) : current.purchase_price;
     const updatedSale = salePrice !== undefined ? Number(salePrice) : current.sale_price;
 
-    const updateRes = await query(`
+    await query(`
       UPDATE products
       SET purchase_price = $1, sale_price = $2, updated_at = NOW()
       WHERE id = $3
-      RETURNING *
     `, [updatedPurchase, updatedSale, id]);
 
-    const p = updateRes.rows[0];
+    const refreshedRes = await query(
+      'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = $1',
+      [id]
+    );
+    const p = refreshedRes.rows[0];
     await logAudit(req.user, 'PRODUCT_PRICE_UPDATED', 'PRODUCT', id, `Updated prices for ${current.name} (Purchase: ${updatedPurchase} DZD, Sale: ${updatedSale} DZD)`);
 
-    return sendSuccess(res, {
-      id: p.id,
-      reference: p.reference,
-      name: p.name,
-      brand: p.brand,
-      description: p.description,
-      purchasePrice: Number(p.purchase_price),
-      salePrice: Number(p.sale_price),
-      minStockAlert: p.min_stock_alert,
-      unit: p.unit,
-      active: Boolean(p.active),
-    }, 'Product prices updated successfully');
+    return sendSuccess(res, mapProductRow(p), 'Product prices updated successfully');
   } catch (err: any) {
     return sendError(res, err.message, 500);
   }
@@ -360,12 +439,21 @@ router.patch('/:id/price', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUN
 router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
-    const { name, brand, description, purchasePrice, salePrice, facturePrice, minStockAlert, unit, boxSize, tva, active } = req.body;
+    const { name, brand, categoryId, description, purchasePrice, salePrice, facturePrice, minStockAlert, unit, boxSize, tva, active } = req.body;
 
     const currentRes = await query('SELECT * FROM products WHERE id = $1', [id]);
     const current = currentRes.rows[0];
     if (!current) {
       return sendError(res, `Product not found with id ${id}`, 404);
+    }
+
+    let updatedCategoryId: number | null = current.category_id ?? null;
+    if (categoryId !== undefined) {
+      const resolvedCategory = await resolveValidCategory(categoryId);
+      if ('error' in resolvedCategory) {
+        return sendError(res, resolvedCategory.error, 400);
+      }
+      updatedCategoryId = resolvedCategory.categoryId;
     }
 
     const updatedName = name !== undefined ? name : current.name;
@@ -380,32 +468,21 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
     const updatedActive = active !== undefined ? Boolean(active) : Boolean(current.active);
     const updatedFacturePrice = facturePrice !== undefined ? (facturePrice !== null && facturePrice !== '' ? Number(facturePrice) : null) : (current.facture_price !== null && current.facture_price !== undefined ? Number(current.facture_price) : null);
 
-    const updateRes = await query(`
+    await query(`
       UPDATE products
-      SET name = $1, brand = $2, description = $3, purchase_price = $4, sale_price = $5,
-          min_stock_alert = $6, unit = $7, box_size = $8, tva = $9, active = $10, facture_price = $11, updated_at = NOW()
-      WHERE id = $12
-      RETURNING *
-    `, [updatedName, updatedBrand, updatedDesc, updatedPurchase, updatedSale, updatedAlert, updatedUnit, updatedBoxSize, updatedTva, updatedActive, updatedFacturePrice, id]);
+      SET name = $1, brand = $2, category_id = $3, description = $4, purchase_price = $5, sale_price = $6,
+          min_stock_alert = $7, unit = $8, box_size = $9, tva = $10, active = $11, facture_price = $12, updated_at = NOW()
+      WHERE id = $13
+    `, [updatedName, updatedBrand, updatedCategoryId, updatedDesc, updatedPurchase, updatedSale, updatedAlert, updatedUnit, updatedBoxSize, updatedTva, updatedActive, updatedFacturePrice, id]);
 
-    const p = updateRes.rows[0];
+    const refreshedRes = await query(
+      'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = $1',
+      [id]
+    );
+    const p = refreshedRes.rows[0];
     await logAudit(req.user, 'PRODUCT_UPDATED', 'PRODUCT', id, `Updated product ${updatedName} (Purchase: ${updatedPurchase} DZD, Sale: ${updatedSale} DZD)`);
 
-    return sendSuccess(res, {
-      id: p.id,
-      reference: p.reference,
-      name: p.name,
-      brand: p.brand,
-      description: p.description,
-      purchasePrice: Number(p.purchase_price),
-      salePrice: Number(p.sale_price),
-      facturePrice: p.facture_price !== null && p.facture_price !== undefined ? Number(p.facture_price) : null,
-      minStockAlert: p.min_stock_alert,
-      unit: p.unit,
-      boxSize: Number(p.box_size || 0),
-      tva: Number(p.tva),
-      active: Boolean(p.active),
-    }, 'Product updated successfully');
+    return sendSuccess(res, mapProductRow(p), 'Product updated successfully');
   } catch (err: any) {
     return sendError(res, err.message, 500);
   }

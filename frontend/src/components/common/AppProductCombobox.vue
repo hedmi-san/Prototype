@@ -155,12 +155,14 @@ const filteredProducts = computed(() => {
     const refLower = p.reference.toLowerCase();
     const nameLower = p.name.toLowerCase();
     const brandLower = (p.brand || '').toLowerCase();
+    const categoryLower = (p.categoryName || '').toLowerCase();
 
     return tokens.every(
       (token) =>
         refLower.includes(token) ||
         nameLower.includes(token) ||
-        brandLower.includes(token)
+        brandLower.includes(token) ||
+        categoryLower.includes(token)
     );
   });
 
@@ -381,6 +383,7 @@ function handleClickOutside(event: MouseEvent) {
                 <span class="product-ref font-mono">[{{ product.reference }}]</span>
                 <span class="product-name">{{ product.name }}</span>
                 <span v-if="product.brand" class="product-brand">({{ product.brand }})</span>
+                <span v-if="product.categoryName" class="product-category-pill">{{ product.categoryName }}</span>
               </div>
               <div class="item-meta">
                 <span class="item-price font-mono">{{ formatCurrency(product.salePrice) }}</span>
@@ -559,6 +562,16 @@ function handleClickOutside(event: MouseEvent) {
 .combobox-floating-dropdown .product-brand {
   font-size: 12px;
   color: #64748b;
+}
+
+.combobox-floating-dropdown .product-category-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 1px 6px;
+  border-radius: 9999px;
 }
 
 .combobox-floating-dropdown .item-meta {

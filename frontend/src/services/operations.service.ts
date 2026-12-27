@@ -63,7 +63,7 @@ export const inventoryService = {
     const response = await api.post<ApiResponse<Stock>>('/inventory/initial-receipt', data);
     return response.data.data;
   },
-  async exportStockCsv(params?: { status?: string; lowStock?: boolean; search?: string; ids?: number[] | string }): Promise<void> {
+  async exportStockCsv(params?: { status?: string; lowStock?: boolean; search?: string; categoryId?: number | string; ids?: number[] | string }): Promise<void> {
     const queryParams: Record<string, any> = { ...params };
     if (Array.isArray(params?.ids)) {
       queryParams.ids = params.ids.join(',');

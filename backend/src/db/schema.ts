@@ -25,11 +25,20 @@ export async function initSchema(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS categories (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(100) NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
     CREATE TABLE IF NOT EXISTS products (
       id SERIAL PRIMARY KEY,
       reference VARCHAR(50) NOT NULL UNIQUE,
       name VARCHAR(255) NOT NULL,
       brand VARCHAR(100) NOT NULL DEFAULT '',
+      category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
       description TEXT,
       purchase_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
       sale_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
@@ -468,6 +477,7 @@ export async function initSchema(): Promise<void> {
     ALTER TABLE products ADD COLUMN IF NOT EXISTS box_size INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS tva NUMERIC(5, 2) NOT NULL DEFAULT 19.00;
     ALTER TABLE products DROP COLUMN IF EXISTS category;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL;
     ALTER TABLE products ALTER COLUMN min_stock_alert SET DEFAULT 1;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS facture_price NUMERIC(14, 2) DEFAULT NULL;
     ALTER TABLE clients ADD COLUMN IF NOT EXISTS rc VARCHAR(100);
@@ -536,6 +546,8 @@ export async function initSchema(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created ON audit_logs(action, created_at);
     CREATE INDEX IF NOT EXISTS idx_stock_product_id ON stock(product_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_name_lower ON categories (LOWER(TRIM(name)));
+    CREATE INDEX IF NOT EXISTS idx_products_category_id ON products(category_id);
     CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
     CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand);
     CREATE INDEX IF NOT EXISTS idx_products_sale_price ON products(sale_price);
