@@ -441,22 +441,22 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
         }
       }
 
-      // 2. Validate and deduct stock & calculate total
+      // 2. Deduct stock (allowing negative physical_quantity) & calculate total
       for (const item of items) {
         const prodRes = await client.query('SELECT id, name, sale_price FROM products WHERE id = $1', [item.productId]);
         const product = prodRes.rows[0];
         if (!product) throw new Error(`Product not found with id ${item.productId}`);
+
+        await client.query(
+          'INSERT INTO stock (product_id, physical_quantity) VALUES ($1, 0) ON CONFLICT (product_id) DO NOTHING',
+          [item.productId]
+        );
 
         const stockRes = await client.query(
           'SELECT * FROM stock WHERE product_id = $1 FOR UPDATE',
           [item.productId]
         );
         const stock = stockRes.rows[0];
-        const available = stock ? Number(stock.physical_quantity) : 0;
-
-        if (available < Number(item.quantity)) {
-          throw new Error(`Stock insuffisant pour ${product.name}. Disponible: ${available}, Demandé: ${item.quantity}`);
-        }
 
         await client.query(
           'UPDATE stock SET physical_quantity = physical_quantity - $1, updated_at = NOW() WHERE id = $2',
@@ -671,6 +671,7 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       SELECT s.id, s.invoice_number,
              s.user_id, u.full_name as user_name, s.employee_id, e.full_name as employee_name,
              s.client_id, cl.name as client_name, cl.code as client_code, cl.address as client_address,
+             cl.is_default as client_is_default, cl.current_balance as client_current_balance,
              s.customer_name, s.customer_phone,
              s.total_amount, s.paid_amount, s.advance_deducted, s.payment_status, s.status,
              COALESCE(s.sale_date, s.created_at) as sale_date, s.created_at, s.updated_at
@@ -684,6 +685,7 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
     const s = fullSaleRes.rows[0];
     const itemsRes = await query(`
       SELECT si.id, si.product_id, p.name as product_name, p.reference as product_reference,
+             p.brand as product_brand, p.unit as product_unit,
              p.box_size as product_box_size,
              si.quantity, si.unit_price, si.subtotal
       FROM sale_items si
@@ -696,6 +698,8 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       productId: i.product_id,
       productName: i.product_name,
       productReference: i.product_reference,
+      productBrand: i.product_brand || '',
+      productUnit: i.product_unit || 'PIECE',
       productBoxSize: Number(i.product_box_size || 0),
       quantity: Number(i.quantity),
       unitPrice: Number(i.unit_price),
@@ -714,7 +718,9 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       clientId: s.client_id,
       clientName: s.client_name,
       clientCode: s.client_code,
+      clientIsDefault: Boolean(s.client_is_default || s.client_code === 'CLT-COMPTOIR'),
       clientAddress: s.client_address,
+      clientBalance: s.client_current_balance !== null && s.client_current_balance !== undefined ? Number(s.client_current_balance) : undefined,
       customerName: s.customer_name,
       customerPhone: s.customer_phone,
       totalAmount: Number(s.total_amount),
@@ -831,25 +837,6 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
             stockRowsMap.set(pid, newStockRes.rows[0]);
           } else {
             stockRowsMap.set(pid, stockRes.rows[0]);
-          }
-        }
-
-        for (const pid of allProductIds) {
-          const oldQty = oldMap.get(pid) || 0;
-          const newQty = newMap.get(pid)?.quantity || 0;
-          const deltaStock = oldQty - newQty;
-
-          if (deltaStock < 0) {
-            const neededExtra = Math.abs(deltaStock);
-            const stock = stockRowsMap.get(pid);
-            const available = stock ? Number(stock.physical_quantity || 0) : 0;
-
-            if (available < neededExtra) {
-              const product = productInfoMap.get(pid);
-              throw new Error(
-                `Stock insuffisant pour ${product.name}. Disponible : ${available}, Requis en plus : ${neededExtra}`
-              );
-            }
           }
         }
 

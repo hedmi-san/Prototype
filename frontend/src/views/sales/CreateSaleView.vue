@@ -1,242 +1,99 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue';
 import { useProductStore } from '../../stores/product.store';
 import { useClientStore } from '../../stores/client.store';
+import { useCompanyStore } from '../../stores/company.store';
+import { usePosStore, getLocalDefaultDateTime, type PosLineItem, type PosPrintFormat } from '../../stores/pos.store';
 import { saleService, inventoryService } from '../../services/operations.service';
 import { employeeService } from '../../services/admin-reports.service';
 import type { Product, Stock, Employee, Client, SellingPriceTier } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/formatters';
-import AppButton from '../../components/common/AppButton.vue';
-import AppInput from '../../components/common/AppInput.vue';
-import AppProductCombobox from '../../components/common/AppProductCombobox.vue';
+import { printPosSale } from '../../utils/posPrint';
 import AppClientCombobox from '../../components/common/AppClientCombobox.vue';
+import ConfirmDialog from '../../components/common/ConfirmDialog.vue';
+import PosTicketBar from '../../components/sales/PosTicketBar.vue';
+import PosQuickEntryBar from '../../components/sales/PosQuickEntryBar.vue';
 
-const router = useRouter();
 const productStore = useProductStore();
 const clientStore = useClientStore();
+const companyStore = useCompanyStore();
+const posStore = usePosStore();
+
+const ticketBarRef = ref<InstanceType<typeof PosTicketBar> | null>(null);
+const quickEntryRef = ref<InstanceType<typeof PosQuickEntryBar> | null>(null);
+const cartScrollRef = ref<HTMLElement | null>(null);
 
 const storeStock = ref<Stock[]>([]);
 const employees = ref<Employee[]>([]);
-const selectedEmployeeId = ref<number | null>(null);
-const loading = ref(true);
+const initialLoading = ref(true);
 const submitting = ref(false);
 const errorMessage = ref('');
+const toastMessage = ref('');
+let toastTimer: number | null = null;
 
-// Client Selection
-const selectedClientId = ref<number | null>(null);
-const customerName = ref('');
-const customerPhone = ref('');
+// Recently added/incremented line flash
+const flashedLineUid = ref<string | null>(null);
+let flashTimer: number | null = null;
 
-// Payment Conditions
-const paymentCondition = ref<'FULL_CASH' | 'CREDIT' | 'PARTIAL_DOWNPAYMENT'>('FULL_CASH');
-const downpaymentAmount = ref<number>(0);
-const paymentMethod = ref<string>('CASH');
-const useAdvanceCredit = ref<boolean>(true);
+// Extra metadata collapsible toggle (keeps right dock compact & no-scroll at 1366x768)
+const showExtraDetails = ref(false);
 
-const getLocalDefaultDateTime = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  const hours = String(now.getHours()).padStart(2, '0');
-  const minutes = String(now.getMinutes()).padStart(2, '0');
-  const seconds = String(now.getSeconds()).padStart(2, '0');
-  return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}`;
-};
+// Guarded close dialog for non-empty tickets
+const pendingCloseTicketId = ref<string | null>(null);
+const showCloseConfirm = computed({
+  get: () => pendingCloseTicketId.value !== null,
+  set: (val: boolean) => {
+    if (!val) pendingCloseTicketId.value = null;
+  },
+});
 
-const saleDate = ref(getLocalDefaultDateTime());
+const pendingCloseTicket = computed(() => {
+  if (!pendingCloseTicketId.value) return null;
+  return posStore.tickets.find((t) => t.id === pendingCloseTicketId.value) || null;
+});
 
-interface LineItem {
-  _uid: string;
-  productId: number;
-  quantity: number;
-  unitPrice: number;
-  priceTier?: SellingPriceTier;
-}
+const defaultClientId = computed<number | null>(() => {
+  if (!clientStore.clients.length) return null;
+  const def = clientStore.clients.find((c) => c.isDefault) || clientStore.clients[0];
+  return def ? def.id : null;
+});
 
-const selectedPriceTier = ref<SellingPriceTier>('gros');
+const activeTicket = computed(() => posStore.activeTicket);
 
-const priceTierOptions: { value: SellingPriceTier; label: string; arabic: string }[] = [
-  { value: 'gros', label: 'Gros', arabic: 'بالجملة' },
-  { value: 'detail', label: 'Détail', arabic: 'بالتجزئة' },
-  { value: 'reparateur', label: 'Réparateur', arabic: 'للمصلحين' },
+const stockMap = computed(() => {
+  const map = new Map<number, number>();
+  for (const s of storeStock.value) {
+    map.set(s.productId, Number(s.physicalQuantity));
+  }
+  return map;
+});
+
+const printFormatOptions: { value: PosPrintFormat; label: string }[] = [
+  { value: '80mm', label: '80mm' },
+  { value: 'A5', label: 'A5' },
+  { value: 'A4', label: 'A4' },
+  { value: 'auto', label: 'Auto' },
 ];
 
-function resolveTierPrice(prod: Product, tier: SellingPriceTier): { price: number; appliedTier: SellingPriceTier } {
-  if (tier === 'detail' && prod.retailPrice > 0) {
-    return { price: prod.retailPrice, appliedTier: 'detail' };
-  }
-  if (tier === 'reparateur' && prod.repairerPrice > 0) {
-    return { price: prod.repairerPrice, appliedTier: 'reparateur' };
-  }
-  return { price: prod.salePrice, appliedTier: 'gros' };
-}
-
-function applyGlobalPriceTier(tier: SellingPriceTier) {
-  selectedPriceTier.value = tier;
-  for (const item of lineItems.value) {
-    if (!item.productId) continue;
-    const prod = getProductById(item.productId);
-    if (prod) {
-      const resolved = resolveTierPrice(prod, tier);
-      item.unitPrice = resolved.price;
-      item.priceTier = resolved.appliedTier;
-    }
-  }
-}
-
-function applyLinePriceTier(item: LineItem, tier: SellingPriceTier) {
-  const prod = getProductById(item.productId);
-  if (!prod) return;
-  if (tier === 'detail' && !(prod.retailPrice > 0)) return;
-  if (tier === 'reparateur' && !(prod.repairerPrice > 0)) return;
-  const resolved = resolveTierPrice(prod, tier);
-  item.unitPrice = resolved.price;
-  item.priceTier = resolved.appliedTier;
-}
-
-let uidCounter = 0;
-function createLineItem(initial?: Partial<LineItem>): LineItem {
-  return {
-    _uid: `sale_line_${++uidCounter}_${Date.now()}`,
-    productId: 0,
-    quantity: 1,
-    unitPrice: 0,
-    priceTier: selectedPriceTier.value,
-    ...initial,
-  };
-}
-
-const lineItems = ref<LineItem[]>([
-  createLineItem(),
-]);
-
-const selectedClient = computed(() => {
-  if (!selectedClientId.value) return null;
-  return clientStore.clients.find((c) => c.id === selectedClientId.value) || null;
+const selectedClient = computed<Client | null>(() => {
+  const cid = activeTicket.value?.clientId;
+  if (!cid) return null;
+  return clientStore.clients.find((c) => c.id === cid) || null;
 });
 
-onMounted(async () => {
-  await Promise.all([
-    productStore.fetchProducts(),
-    clientStore.fetchClients({ limit: 500, activeOnly: true }),
-    fetchStoreStock(),
-    fetchEmployees(),
-  ]);
-
-  // Set default client if available
-  if (clientStore.clients.length > 0) {
-    const defaultCl = clientStore.clients.find((c) => c.isDefault) || clientStore.clients[0];
-    selectedClientId.value = defaultCl.id;
-    customerName.value = defaultCl.isDefault ? '' : defaultCl.name;
-    customerPhone.value = (defaultCl.phone && defaultCl.phone !== 'N/A') ? defaultCl.phone : '';
-  }
-
-  if (lineItems.value[0].productId === 0 && productStore.products.length > 0) {
-    const firstProd = productStore.products[0];
-    lineItems.value[0].productId = firstProd.id;
-    const resolved = resolveTierPrice(firstProd, selectedPriceTier.value);
-    lineItems.value[0].unitPrice = resolved.price;
-    lineItems.value[0].priceTier = resolved.appliedTier;
-  }
+const activeTotalAmount = computed(() => {
+  if (!activeTicket.value) return 0;
+  return posStore.getTicketTotal(activeTicket.value);
 });
 
-function onClientSelect(cl: Client | null) {
-  if (cl) {
-    customerName.value = cl.isDefault ? '' : cl.name;
-    customerPhone.value = (cl.phone && cl.phone !== 'N/A') ? cl.phone : '';
-  } else {
-    customerName.value = '';
-    customerPhone.value = '';
-  }
-}
-
-watch(selectedClientId, (newId) => {
-  if (newId) {
-    const cl = clientStore.clients.find((c) => c.id === newId);
-    if (cl) {
-      if (cl.isDefault) {
-        if (!customerName.value || customerName.value === cl.name) {
-          customerName.value = '';
-        }
-        if (customerPhone.value === 'N/A') {
-          customerPhone.value = '';
-        }
-      } else {
-        customerName.value = cl.name;
-        customerPhone.value = (cl.phone && cl.phone !== 'N/A') ? cl.phone : '';
-      }
-      useAdvanceCredit.value = true;
-      if (cl.isDefault && paymentCondition.value !== 'FULL_CASH') {
-        paymentCondition.value = 'FULL_CASH';
-      }
-    }
-  }
+const activeTotalUnits = computed(() => {
+  if (!activeTicket.value) return 0;
+  return posStore.getTicketUnits(activeTicket.value);
 });
 
-async function fetchStoreStock() {
-  loading.value = true;
-  try {
-    const res = await inventoryService.getStock({
-      limit: 1000,
-    });
-    storeStock.value = res.items;
-  } catch (err) {
-    console.error('Failed to load stock', err);
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function fetchEmployees() {
-  try {
-    employees.value = await employeeService.getEmployees({
-      status: 'ACTIVE',
-    });
-  } catch (err) {
-    console.error('Failed to load employees', err);
-  }
-}
-
-function onProductSelect(item: LineItem) {
-  const prod = getProductById(item.productId);
-  if (prod) {
-    const resolved = resolveTierPrice(prod, selectedPriceTier.value);
-    item.unitPrice = resolved.price;
-    item.priceTier = resolved.appliedTier;
-  }
-}
-
-function addLineItem() {
-  lineItems.value.push(createLineItem());
-}
-
-function removeLineItem(index: number) {
-  if (lineItems.value.length > 1) {
-    lineItems.value.splice(index, 1);
-  }
-}
-
-function getProductById(id: number): Product | undefined {
-  return productStore.getProductById(id);
-}
-
-function getAvailableStock(productId: number): number {
-  if (!productId) return 0;
-  const stock = storeStock.value.find((s) => s.productId === productId);
-  return stock ? stock.physicalQuantity : 0;
-}
-
-const totalAmount = computed(() => {
-  return lineItems.value.reduce((sum, item) => {
-    const price = item.unitPrice !== undefined && item.unitPrice !== null ? Number(item.unitPrice) : (getProductById(item.productId)?.salePrice || 0);
-    return sum + price * (item.quantity || 0);
-  }, 0);
-});
-
-const totalQuantity = computed(() => {
-  return lineItems.value.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+const activeTotalMargin = computed(() => {
+  if (!activeTicket.value) return 0;
+  return posStore.getTicketMargin(activeTicket.value, getProductById);
 });
 
 const clientAvailableAdvance = computed(() => {
@@ -245,19 +102,17 @@ const clientAvailableAdvance = computed(() => {
   return bal < 0 ? Math.abs(bal) : 0;
 });
 
-const isAdvanceCreditAvailable = computed(() => {
-  return clientAvailableAdvance.value > 0;
-});
+const isAdvanceCreditAvailable = computed(() => clientAvailableAdvance.value > 0);
 
 const effectiveAdvanceDeduction = computed(() => {
-  if (!isAdvanceCreditAvailable.value || !useAdvanceCredit.value) {
+  if (!activeTicket.value || !isAdvanceCreditAvailable.value || !activeTicket.value.useAdvanceCredit) {
     return 0;
   }
-  return Math.min(totalAmount.value, clientAvailableAdvance.value);
+  return Math.min(activeTotalAmount.value, clientAvailableAdvance.value);
 });
 
 const netRemainingAfterAdvance = computed(() => {
-  return Math.max(0, totalAmount.value - effectiveAdvanceDeduction.value);
+  return Math.max(0, activeTotalAmount.value - effectiveAdvanceDeduction.value);
 });
 
 const isFullyCoveredByAdvance = computed(() => {
@@ -265,16 +120,14 @@ const isFullyCoveredByAdvance = computed(() => {
 });
 
 const calculatedCashPaidAmount = computed(() => {
-  if (isFullyCoveredByAdvance.value) {
-    return 0;
-  }
-  if (paymentCondition.value === 'FULL_CASH') {
+  if (!activeTicket.value || isFullyCoveredByAdvance.value) return 0;
+  if (activeTicket.value.paymentCondition === 'FULL_CASH') {
     return netRemainingAfterAdvance.value;
   }
-  if (paymentCondition.value === 'CREDIT') {
+  if (activeTicket.value.paymentCondition === 'CREDIT') {
     return 0;
   }
-  return Math.min(netRemainingAfterAdvance.value, Number(downpaymentAmount.value) || 0);
+  return Math.min(netRemainingAfterAdvance.value, Number(activeTicket.value.downpaymentAmount) || 0);
 });
 
 const calculatedPaidAmount = computed(() => {
@@ -282,33 +135,261 @@ const calculatedPaidAmount = computed(() => {
 });
 
 const calculatedRemainingDebt = computed(() => {
-  return Math.max(0, totalAmount.value - calculatedPaidAmount.value);
+  return Math.max(0, activeTotalAmount.value - calculatedPaidAmount.value);
 });
 
-async function handleSubmitSale() {
+const changeDue = computed<number | null>(() => {
+  if (!activeTicket.value || activeTicket.value.paymentMethod !== 'CASH' || calculatedCashPaidAmount.value <= 0) {
+    return null;
+  }
+  return posStore.computeChangeDue(activeTicket.value.amountReceived, calculatedCashPaidAmount.value);
+});
+
+const extraDetailsSummary = computed(() => {
+  if (!activeTicket.value) return '';
+  const parts: string[] = [];
+  if (activeTicket.value.employeeId) {
+    const emp = employees.value.find((e) => e.id === activeTicket.value!.employeeId);
+    if (emp) parts.push(emp.fullName);
+  }
+  if (activeTicket.value.customerName?.trim() && selectedClient.value?.isDefault) {
+    parts.push(activeTicket.value.customerName.trim());
+  }
+  if (activeTicket.value.saleDateTouched) {
+    parts.push('Date modifiée');
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Vendeur, Date, Nom/Tél';
+});
+
+function getProductById(id: number): Product | undefined {
+  return productStore.getProductById(id);
+}
+
+function getRecordedStock(productId: number): number {
+  return stockMap.value.get(productId) ?? 0;
+}
+
+function getCurrentTabQty(productId: number): number {
+  if (!activeTicket.value) return 0;
+  const found = activeTicket.value.lineItems.find((i) => i.productId === productId);
+  return found ? Number(found.quantity) || 0 : 0;
+}
+
+function getStockWarningInfo(item: PosLineItem): {
+  recorded: number;
+  otherTabs: number;
+  projectedAfterSale: number;
+  isDeficit: boolean;
+} {
+  const recorded = getRecordedStock(item.productId);
+  const otherTabs = posStore.getOtherTabsQuantity(item.productId, activeTicket.value?.id);
+  const projectedAfterSale = recorded - (Number(item.quantity) || 0) - otherTabs;
+  return {
+    recorded,
+    otherTabs,
+    projectedAfterSale,
+    isDeficit: projectedAfterSale < 0,
+  };
+}
+
+function showToast(msg: string) {
+  toastMessage.value = msg;
+  if (toastTimer) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastMessage.value = '';
+  }, 3200);
+}
+
+function flashLine(lineUid: string) {
+  flashedLineUid.value = lineUid;
+  if (flashTimer) window.clearTimeout(flashTimer);
+  flashTimer = window.setTimeout(() => {
+    flashedLineUid.value = null;
+  }, 650);
+}
+
+async function fetchStoreStock(silent = false) {
+  if (!silent) initialLoading.value = true;
+  try {
+    const res = await inventoryService.getStock({ limit: 2000 });
+    storeStock.value = res.items;
+  } catch (err) {
+    console.error('Failed to load stock', err);
+  } finally {
+    if (!silent) initialLoading.value = false;
+  }
+}
+
+async function fetchEmployees() {
+  try {
+    employees.value = await employeeService.getEmployees({ status: 'ACTIVE' });
+  } catch (err) {
+    console.error('Failed to load employees', err);
+  }
+}
+
+function refreshDataSilently() {
+  void fetchStoreStock(true);
+  void clientStore.fetchClients({ limit: 500, activeOnly: true }).catch(() => {});
+}
+
+onMounted(async () => {
+  posStore.ensureInitialized();
+
+  await Promise.all([
+    productStore.products.length ? Promise.resolve() : productStore.fetchProducts(),
+    clientStore.fetchClients({ limit: 500, activeOnly: true }),
+    companyStore.loadedFull ? Promise.resolve() : companyStore.fetchCompanyProfile(),
+    fetchStoreStock(false),
+    fetchEmployees(),
+  ]);
+
+  posStore.ensureInitialized(defaultClientId.value);
+  window.addEventListener('keydown', handleGlobalKeyDown);
+
+  nextTick(() => {
+    quickEntryRef.value?.focusSearch();
+  });
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeyDown);
+  if (toastTimer) window.clearTimeout(toastTimer);
+  if (flashTimer) window.clearTimeout(flashTimer);
+});
+
+// Clear error when switching tickets & refocus search input
+watch(
+  () => posStore.activeTicketId,
+  () => {
+    errorMessage.value = '';
+    nextTick(() => {
+      quickEntryRef.value?.focusSearch();
+    });
+  }
+);
+
+function handleCreateTicket() {
+  errorMessage.value = '';
+  posStore.createTicket(defaultClientId.value);
+  nextTick(() => {
+    quickEntryRef.value?.resetEntryAndFocusSearch();
+  });
+}
+
+function handleSelectTicket(id: string) {
+  posStore.switchTicket(id);
+}
+
+function handleRequestCloseTicket(id: string) {
+  const tk = posStore.tickets.find((t) => t.id === id);
+  if (!tk) return;
+  if (tk.lineItems.length > 0) {
+    pendingCloseTicketId.value = id;
+    return;
+  }
+  posStore.closeTicket(id, defaultClientId.value);
+}
+
+function confirmClosePendingTicket() {
+  if (pendingCloseTicketId.value) {
+    posStore.closeTicket(pendingCloseTicketId.value, defaultClientId.value);
+    pendingCloseTicketId.value = null;
+  }
+}
+
+function handleAddProduct(payload: { product: Product; quantity: number }) {
+  errorMessage.value = '';
+  const result = posStore.addOrIncrementItem(payload.product, payload.quantity);
+  if (result) {
+    flashLine(result.lineUid);
+    nextTick(() => {
+      if (cartScrollRef.value) {
+        const row = cartScrollRef.value.querySelector(`[data-line-uid="${result.lineUid}"]`) as HTMLElement | null;
+        if (row) {
+          row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
+    });
+  }
+}
+
+function handleGlobalTierChange(tier: SellingPriceTier) {
+  posStore.applyGlobalPriceTier(tier, getProductById);
+}
+
+function handleLineTierClick(item: PosLineItem, tier: SellingPriceTier) {
+  const prod = getProductById(item.productId);
+  if (!prod) return;
+  posStore.applyLinePriceTier(item._uid, tier, prod);
+}
+
+function handleClientSelect(cl: Client | null) {
+  if (!activeTicket.value) return;
+  if (cl) {
+    activeTicket.value.customerName = cl.isDefault ? '' : cl.name;
+    activeTicket.value.customerPhone = cl.phone && cl.phone !== 'N/A' ? cl.phone : '';
+    activeTicket.value.useAdvanceCredit = true;
+    if (cl.isDefault && activeTicket.value.paymentCondition !== 'FULL_CASH') {
+      activeTicket.value.paymentCondition = 'FULL_CASH';
+    }
+  } else {
+    activeTicket.value.customerName = '';
+    activeTicket.value.customerPhone = '';
+  }
+}
+
+function setPaymentCondition(cond: 'FULL_CASH' | 'CREDIT' | 'PARTIAL_DOWNPAYMENT') {
+  if (!activeTicket.value) return;
+  if (selectedClient.value?.isDefault && cond !== 'FULL_CASH') return;
+  activeTicket.value.paymentCondition = cond;
+}
+
+function handleSaleDateInput() {
+  if (activeTicket.value) {
+    activeTicket.value.saleDateTouched = true;
+  }
+}
+
+function handleAmountReceivedInput(event: Event) {
+  if (!activeTicket.value) return;
+  const raw = (event.target as HTMLInputElement).value;
+  if (raw === '') {
+    activeTicket.value.amountReceived = null;
+  } else {
+    const parsed = Number(raw);
+    activeTicket.value.amountReceived = isNaN(parsed) ? null : parsed;
+  }
+}
+
+async function handleSubmitSale(withPrint: boolean) {
+  if (submitting.value || !activeTicket.value) return;
+  const tk = activeTicket.value;
   errorMessage.value = '';
 
-  // Validate items selection, prices, and stock
-  for (const item of lineItems.value) {
+  if (tk.lineItems.length === 0) {
+    errorMessage.value = 'Ajoutez au moins un produit avant de valider le ticket.';
+    quickEntryRef.value?.focusSearch();
+    return;
+  }
+
+  for (const item of tk.lineItems) {
     if (!item.productId) {
-      errorMessage.value = 'Veuillez sélectionner un produit pour chaque ligne de vente.';
+      errorMessage.value = 'Ligne de produit invalide.';
+      return;
+    }
+    if (!item.quantity || Number(item.quantity) <= 0) {
+      errorMessage.value = 'La quantité doit être supérieure ou égale à 1.';
       return;
     }
     if (item.unitPrice === undefined || item.unitPrice === null || Number(item.unitPrice) < 0 || isNaN(Number(item.unitPrice))) {
-      errorMessage.value = 'Veuillez saisir un prix unitaire valide (≥ 0 DA) pour chaque ligne.';
-      return;
-    }
-    const avail = getAvailableStock(item.productId);
-    const prod = getProductById(item.productId);
-
-    if (item.quantity > avail) {
-      errorMessage.value = `Stock insuffisant pour ${prod?.name || 'le produit'}. Disponible : ${avail}, Demandé : ${item.quantity}.`;
+      errorMessage.value = 'Veuillez saisir un prix unitaire valide (≥ 0 DA).';
       return;
     }
   }
 
-  if (paymentCondition.value === 'PARTIAL_DOWNPAYMENT' && !isFullyCoveredByAdvance.value) {
-    const dp = Number(downpaymentAmount.value);
+  if (tk.paymentCondition === 'PARTIAL_DOWNPAYMENT' && !isFullyCoveredByAdvance.value) {
+    const dp = Number(tk.downpaymentAmount);
     const maxAllowed = netRemainingAfterAdvance.value;
     if (isNaN(dp) || dp < 0 || dp > maxAllowed) {
       errorMessage.value = `Le montant de l'acompte doit être compris entre 0 et ${formatCurrency(maxAllowed)}.`;
@@ -316,681 +397,946 @@ async function handleSubmitSale() {
     }
   }
 
+  // Snapshot payment/print details before closing ticket
+  const ticketIdToClose = tk.id;
+  const ticketNum = tk.ticketNumber;
+  const snapAmountReceived = tk.paymentMethod === 'CASH' ? tk.amountReceived : null;
+  const snapChangeDue = changeDue.value;
+  const snapFormat = posStore.printFormat;
+  const effectiveSaleDate = tk.saleDateTouched && tk.saleDate
+    ? tk.saleDate.replace('T', ' ')
+    : getLocalDefaultDateTime().replace('T', ' ');
+
   submitting.value = true;
   try {
-    await saleService.createSale({
-      employeeId: selectedEmployeeId.value || undefined,
-      clientId: selectedClientId.value || undefined,
-      customerName: customerName.value.trim() || undefined,
-      customerPhone: customerPhone.value.trim() || undefined,
-      saleDate: saleDate.value ? saleDate.value.replace('T', ' ') : undefined,
-      paymentCondition: isFullyCoveredByAdvance.value ? 'FULL_CASH' : paymentCondition.value,
-      downpaymentAmount: paymentCondition.value === 'PARTIAL_DOWNPAYMENT' ? Number(downpaymentAmount.value) : undefined,
-      paymentMethod: paymentMethod.value,
-      useAdvanceCredit: isAdvanceCreditAvailable.value ? useAdvanceCredit.value : undefined,
-      items: lineItems.value.map((i) => ({
+    const createdSale = await saleService.createSale({
+      employeeId: tk.employeeId || undefined,
+      clientId: tk.clientId || defaultClientId.value || undefined,
+      customerName: tk.customerName.trim() || undefined,
+      customerPhone: tk.customerPhone.trim() || undefined,
+      saleDate: effectiveSaleDate,
+      paymentCondition: isFullyCoveredByAdvance.value ? 'FULL_CASH' : tk.paymentCondition,
+      downpaymentAmount: tk.paymentCondition === 'PARTIAL_DOWNPAYMENT' ? Number(tk.downpaymentAmount) : undefined,
+      paymentMethod: tk.paymentMethod,
+      useAdvanceCredit: isAdvanceCreditAvailable.value ? tk.useAdvanceCredit : undefined,
+      items: tk.lineItems.map((i) => ({
         productId: i.productId,
-        quantity: i.quantity,
+        quantity: Number(i.quantity),
         unitPrice: Number(i.unitPrice),
       })),
     });
 
-    router.push('/sales');
+    // Advance immediately to next open ticket (or clean Ticket #1) while staying on POS
+    posStore.closeTicket(ticketIdToClose, defaultClientId.value);
+    showToast(`Ticket #${ticketNum} validé (${createdSale.invoiceNumber}) — ${formatCurrency(createdSale.totalAmount)}`);
+
+    // Silent background refresh of stock & client balances
+    refreshDataSilently();
+
+    if (withPrint) {
+      printPosSale(createdSale, {
+        format: snapFormat,
+        companyName: companyStore.legalName || 'Mon Entreprise',
+        companyAddress: companyStore.profile.address?.trim() || '',
+        companyPhone: companyStore.profile.phone?.trim() || '',
+        amountReceived: snapAmountReceived,
+        changeDue: snapChangeDue,
+        clientBalance: createdSale.clientBalance ?? null,
+      });
+    }
+
+    nextTick(() => {
+      quickEntryRef.value?.resetEntryAndFocusSearch();
+    });
   } catch (err: any) {
     errorMessage.value = err.response?.data?.message || "Échec de l'enregistrement de la vente";
   } finally {
     submitting.value = false;
   }
 }
+
+function handleGlobalKeyDown(event: KeyboardEvent) {
+  // Ignore shortcuts while confirm modal is open
+  if (showCloseConfirm.value) return;
+
+  if (event.key === 'F2') {
+    event.preventDefault();
+    posStore.toggleAskQtyOnAdd();
+    return;
+  }
+
+  if (event.key === 'F9' || (event.altKey && event.key.toLowerCase() === 't')) {
+    event.preventDefault();
+    ticketBarRef.value?.toggleSwitcher();
+    return;
+  }
+
+  if (event.key === 'F11' || (event.altKey && event.key.toLowerCase() === 'n')) {
+    event.preventDefault();
+    handleCreateTicket();
+    return;
+  }
+
+  if (event.key === 'F12' || (event.altKey && event.key.toLowerCase() === 'p')) {
+    event.preventDefault();
+    void handleSubmitSale(true);
+    return;
+  }
+
+  if (event.ctrlKey && event.key === 'Enter') {
+    event.preventDefault();
+    void handleSubmitSale(false);
+    return;
+  }
+
+  if (event.altKey && event.key === 'ArrowRight') {
+    event.preventDefault();
+    posStore.nextTicket();
+    return;
+  }
+
+  if (event.altKey && event.key === 'ArrowLeft') {
+    event.preventDefault();
+    posStore.prevTicket();
+    return;
+  }
+
+  if (event.altKey && event.key >= '1' && event.key <= '9') {
+    const idx = Number(event.key) - 1;
+    if (idx < posStore.tickets.length) {
+      event.preventDefault();
+      posStore.switchTicketByIndex(idx);
+    }
+  }
+}
 </script>
 
 <template>
-  <div class="pos-view">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Point de Vente & Facturation</h1>
-        <p class="text-muted">Émission de nouvelles factures clients avec déduction atomique des stocks et gestion des créances</p>
-      </div>
-      <div class="header-actions">
-        <router-link to="/sales">
-          <AppButton variant="secondary">&larr; Retour aux Ventes</AppButton>
-        </router-link>
-      </div>
+  <div class="pos-workspace">
+    <!-- Top Multi-Ticket Bar (1 to 20+ concurrent orders) -->
+    <PosTicketBar
+      ref="ticketBarRef"
+      :tickets="posStore.tickets"
+      :active-ticket-id="posStore.activeTicketId"
+      :clients="clientStore.clients"
+      :get-ticket-total="posStore.getTicketTotal"
+      :get-ticket-label="posStore.getTicketLabel"
+      @create="handleCreateTicket"
+      @select="handleSelectTicket"
+      @close="handleRequestCloseTicket"
+      @prev="posStore.prevTicket()"
+      @next="posStore.nextTicket()"
+    />
+
+    <!-- Non-blocking Error / Toast Strip -->
+    <div v-if="errorMessage" class="pos-alert is-error" role="alert">
+      <span>{{ errorMessage }}</span>
+      <button type="button" class="alert-dismiss" @click="errorMessage = ''">&times;</button>
+    </div>
+    <div v-else-if="toastMessage" class="pos-alert is-success" role="status">
+      <span>&#10003; {{ toastMessage }}</span>
+      <button type="button" class="alert-dismiss" @click="toastMessage = ''">&times;</button>
     </div>
 
-    <div v-if="errorMessage" class="error-alert">
-      {{ errorMessage }}
-    </div>
+    <!-- Main Split Counter Workspace -->
+    <div v-if="activeTicket" class="pos-body">
+      <!-- LEFT: Fast Entry + Scrollable Cart + Persistent Summary Footer -->
+      <section class="pos-left-panel">
+        <PosQuickEntryBar
+          ref="quickEntryRef"
+          :products="productStore.products"
+          :stock-list="storeStock"
+          :price-tier="activeTicket.priceTier"
+          :ask-qty-on-add="posStore.askQtyOnAdd"
+          :get-other-tabs-quantity="(pid) => posStore.getOtherTabsQuantity(pid, activeTicket?.id)"
+          :get-current-tab-quantity="getCurrentTabQty"
+          @add-product="handleAddProduct"
+          @change-tier="handleGlobalTierChange"
+          @toggle-ask-qty="posStore.toggleAskQtyOnAdd()"
+        />
 
-    <form class="pos-layout" @submit.prevent="handleSubmitSale">
-      <!-- Left Column: Items Builder -->
-      <div class="pos-main card">
-        <div class="card-header">
-          <div class="card-header-left">
-            <h3>Lignes de Produits</h3>
-            <div class="price-tier-switcher" role="group" aria-label="Tarif de vente">
-              <span class="tier-switcher-label">Tarif :</span>
-              <button
-                v-for="opt in priceTierOptions"
-                :key="opt.value"
-                type="button"
-                class="tier-switch-btn"
-                :class="{ active: selectedPriceTier === opt.value }"
-                :title="`${opt.label} (${opt.arabic})`"
-                @click="applyGlobalPriceTier(opt.value)"
-              >
-                {{ opt.label }}
-              </button>
+        <!-- Active Ticket Cart Table -->
+        <div ref="cartScrollRef" class="cart-table-container">
+          <div v-if="activeTicket.lineItems.length === 0" class="cart-empty-state">
+            <div class="empty-icon">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <circle cx="9" cy="21" r="1" />
+                <circle cx="20" cy="21" r="1" />
+                <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
+              </svg>
+            </div>
+            <div class="empty-title">Ticket #{{ activeTicket.ticketNumber }} prêt</div>
+            <div class="empty-subtitle">
+              Tapez le nom ou la référence d'un produit ci-dessus, puis appuyez sur <kbd>Entrée</kbd>.
+            </div>
+            <div class="empty-shortcuts">
+              <span><kbd>F11</kbd> Nouveau ticket</span>
+              <span><kbd>F2</kbd> Mode Qté</span>
+              <span><kbd>F9</kbd> Tous les tickets</span>
+              <span><kbd>Alt+←/→</kbd> Basculer</span>
+              <span><kbd>F12</kbd> Valider &amp; Imprimer</span>
             </div>
           </div>
-          <button type="button" class="add-row-btn" @click="addLineItem">
-            + Ajouter une Ligne de Produit
-          </button>
-        </div>
 
-        <div class="items-table-wrapper">
-          <table class="items-table">
+          <table v-else class="cart-table">
             <thead>
               <tr>
-                <th class="col-product">Produit</th>
-                <th class="col-avail">Disponible</th>
-                <th class="col-price">Prix Unitaire</th>
-                <th class="col-qty">Quantité</th>
-                <th class="col-subtotal">Sous-total</th>
-                <th class="col-action"></th>
+                <th class="c-prod">Produit</th>
+                <th class="c-stock">Stock</th>
+                <th class="c-qty">Qté</th>
+                <th class="c-price">Prix Unit.</th>
+                <th class="c-sub">Sous-total</th>
+                <th v-if="posStore.showMargin" class="c-margin">Marge</th>
+                <th class="c-act"></th>
               </tr>
             </thead>
             <tbody>
-              <template v-for="(item, idx) in lineItems" :key="item._uid">
-                <tr
-                  class="item-main-row"
-                  :class="{
-                    'has-shortfall': item.productId && item.quantity > getAvailableStock(item.productId)
-                  }"
-                >
-                  <td class="col-product">
-                    <AppProductCombobox
-                      v-model="item.productId"
-                      :stock-list="storeStock"
-                      :price-tier="selectedPriceTier"
-                      placeholder="Taper nom ou réf (ex: DCD796)..."
-                      required
-                      @update:model-value="() => onProductSelect(item)"
-                    />
-                  </td>
-                  <td class="col-avail font-mono">
-                    <span :class="getAvailableStock(item.productId) < item.quantity ? 'text-danger font-bold' : 'text-success'">
-                      {{ formatNumber(getAvailableStock(item.productId)) }} u.
+              <tr
+                v-for="item in activeTicket.lineItems"
+                :key="item._uid"
+                :data-line-uid="item._uid"
+                :class="[
+                  'cart-row',
+                  {
+                    'is-flashed': flashedLineUid === item._uid,
+                    'has-deficit': getStockWarningInfo(item).isDeficit,
+                  },
+                ]"
+              >
+                <td class="c-prod">
+                  <div class="prod-main-line">
+                    <span class="prod-name">{{ getProductById(item.productId)?.name || `Produit #${item.productId}` }}</span>
+                  </div>
+                  <div class="prod-sub-line">
+                    <span class="prod-ref font-mono">{{ getProductById(item.productId)?.reference }}</span>
+                    <span v-if="getProductById(item.productId)?.brand" class="prod-brand">
+                      {{ getProductById(item.productId)?.brand }}
                     </span>
-                  </td>
-                  <td class="col-price">
-                    <div class="price-cell-stack">
-                      <input
-                        v-model.number="item.unitPrice"
-                        type="number"
-                        min="0"
-                        step="any"
-                        class="app-input price-input font-mono"
-                        placeholder="0.00"
-                        required
-                        @input="item.priceTier = undefined"
-                      />
-                      <div v-if="item.productId && getProductById(item.productId)" class="line-tier-pills">
-                        <button
-                          type="button"
-                          class="mini-tier-btn"
-                          :class="{ active: item.priceTier === 'gros' }"
-                          :title="`Prix Gros (بالجملة) : ${formatCurrency(getProductById(item.productId)!.salePrice)}`"
-                          @click="applyLinePriceTier(item, 'gros')"
-                        >
-                          G
-                        </button>
-                        <button
-                          type="button"
-                          class="mini-tier-btn"
-                          :class="{ active: item.priceTier === 'detail' }"
-                          :disabled="!(getProductById(item.productId)!.retailPrice > 0)"
-                          :title="getProductById(item.productId)!.retailPrice > 0
-                            ? `Prix Détail (بالتجزئة) : ${formatCurrency(getProductById(item.productId)!.retailPrice)}`
-                            : 'Prix Détail non défini'"
-                          @click="applyLinePriceTier(item, 'detail')"
-                        >
-                          D
-                        </button>
-                        <button
-                          type="button"
-                          class="mini-tier-btn"
-                          :class="{ active: item.priceTier === 'reparateur' }"
-                          :disabled="!(getProductById(item.productId)!.repairerPrice > 0)"
-                          :title="getProductById(item.productId)!.repairerPrice > 0
-                            ? `Prix Réparateur (للمصلحين) : ${formatCurrency(getProductById(item.productId)!.repairerPrice)}`
-                            : 'Prix Réparateur non défini'"
-                          @click="applyLinePriceTier(item, 'reparateur')"
-                        >
-                          R
-                        </button>
-                      </div>
-                    </div>
-                  </td>
-                  <td class="col-qty">
+                  </div>
+                </td>
+
+                <td class="c-stock font-mono">
+                  <span
+                    :class="[
+                      'cart-stock-badge',
+                      getStockWarningInfo(item).isDeficit ? 'is-warn' : 'is-ok',
+                    ]"
+                    :title="
+                      getStockWarningInfo(item).isDeficit
+                        ? `Stock appli: ${getStockWarningInfo(item).recorded} u. (après vente: ${getStockWarningInfo(item).projectedAfterSale} u. — vente autorisée)`
+                        : `Stock appli: ${getStockWarningInfo(item).recorded} u.`
+                    "
+                  >
+                    {{ formatNumber(getStockWarningInfo(item).recorded) }} u.
+                    <template v-if="getStockWarningInfo(item).isDeficit">
+                      &rarr; {{ formatNumber(getStockWarningInfo(item).projectedAfterSale) }}
+                    </template>
+                  </span>
+                  <div v-if="getStockWarningInfo(item).otherTabs > 0" class="cross-tab-note">
+                    +{{ getStockWarningInfo(item).otherTabs }} autres
+                  </div>
+                </td>
+
+                <td class="c-qty">
+                  <input
+                    v-model.number="item.quantity"
+                    type="number"
+                    min="1"
+                    step="1"
+                    class="inline-qty-input font-mono"
+                    aria-label="Quantité"
+                  />
+                </td>
+
+                <td class="c-price">
+                  <div class="price-inline-wrap">
                     <input
-                      v-model.number="item.quantity"
+                      v-model.number="item.unitPrice"
                       type="number"
-                      min="1"
-                      class="app-input qty-input"
-                      required
+                      min="0"
+                      step="any"
+                      class="inline-price-input font-mono"
+                      aria-label="Prix unitaire"
+                      @input="item.priceTier = undefined"
                     />
-                  </td>
-                  <td class="col-subtotal font-mono font-bold">
-                    {{ formatCurrency((item.unitPrice || 0) * (item.quantity || 0)) }}
-                  </td>
-                  <td class="col-action">
-                    <div class="row-actions">
+                    <div v-if="getProductById(item.productId)" class="mini-tier-group">
                       <button
                         type="button"
-                        class="action-icon-btn remove-btn"
-                        :disabled="lineItems.length <= 1"
-                        title="Supprimer cette ligne"
-                        @click="removeLineItem(idx)"
+                        class="mini-tier-btn"
+                        :class="{ active: item.priceTier === 'gros' }"
+                        :title="`Gros: ${formatCurrency(getProductById(item.productId)!.salePrice)}`"
+                        @click="handleLineTierClick(item, 'gros')"
                       >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                          <line x1="18" y1="6" x2="6" y2="18" />
-                          <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
+                        G
+                      </button>
+                      <button
+                        type="button"
+                        class="mini-tier-btn"
+                        :class="{ active: item.priceTier === 'detail' }"
+                        :disabled="!(getProductById(item.productId)!.retailPrice > 0)"
+                        :title="getProductById(item.productId)!.retailPrice > 0 ? `Détail: ${formatCurrency(getProductById(item.productId)!.retailPrice)}` : 'Prix Détail non défini'"
+                        @click="handleLineTierClick(item, 'detail')"
+                      >
+                        D
+                      </button>
+                      <button
+                        type="button"
+                        class="mini-tier-btn"
+                        :class="{ active: item.priceTier === 'reparateur' }"
+                        :disabled="!(getProductById(item.productId)!.repairerPrice > 0)"
+                        :title="getProductById(item.productId)!.repairerPrice > 0 ? `Réparateur: ${formatCurrency(getProductById(item.productId)!.repairerPrice)}` : 'Prix Réparateur non défini'"
+                        @click="handleLineTierClick(item, 'reparateur')"
+                      >
+                        R
                       </button>
                     </div>
-                  </td>
-                </tr>
-              </template>
+                  </div>
+                </td>
+
+                <td class="c-sub font-mono font-bold">
+                  {{ formatCurrency((Number(item.unitPrice) || 0) * (Number(item.quantity) || 0)) }}
+                </td>
+
+                <td v-if="posStore.showMargin" class="c-margin font-mono">
+                  <span
+                    :class="[
+                      'margin-val',
+                      posStore.getLineMargin(item, getProductById(item.productId)) >= 0 ? 'is-pos' : 'is-neg',
+                    ]"
+                  >
+                    {{ formatCurrency(posStore.getLineMargin(item, getProductById(item.productId))) }}
+                  </span>
+                </td>
+
+                <td class="c-act">
+                  <button
+                    type="button"
+                    class="row-del-btn"
+                    title="Supprimer cette ligne"
+                    @click="posStore.removeItem(item._uid)"
+                  >
+                    &times;
+                  </button>
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
+
         <!-- Persistent Cart Running Summary Footer -->
-        <div class="pos-cart-footer">
-          <div class="cart-summary-info">
-            <span class="cart-summary-badge">{{ lineItems.length }} {{ lineItems.length > 1 ? 'lignes' : 'ligne' }}</span>
-            <span class="cart-summary-units">({{ formatNumber(totalQuantity) }} {{ totalQuantity > 1 ? 'unités' : 'unité' }})</span>
+        <footer class="pos-cart-footer">
+          <div class="footer-left-stats">
+            <span class="stat-pill">
+              {{ activeTicket.lineItems.length }} {{ activeTicket.lineItems.length > 1 ? 'lignes' : 'ligne' }}
+            </span>
+            <span class="stat-units">
+              ({{ formatNumber(activeTotalUnits) }} {{ activeTotalUnits > 1 ? 'unités' : 'unité' }})
+            </span>
+
+            <button
+              type="button"
+              class="margin-eye-btn"
+              :class="{ 'is-hidden': !posStore.showMargin }"
+              :title="posStore.showMargin ? 'Masquer la marge (écran client)' : 'Afficher la marge'"
+              @click="posStore.toggleShowMargin()"
+            >
+              <svg v-if="posStore.showMargin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                <line x1="1" y1="1" x2="23" y2="23" />
+              </svg>
+              <span v-if="posStore.showMargin" class="margin-footer-text font-mono">
+                Marge :
+                <strong :class="activeTotalMargin >= 0 ? 'text-success' : 'text-danger'">
+                  {{ formatCurrency(activeTotalMargin) }}
+                </strong>
+              </span>
+              <span v-else class="margin-footer-text">Marge masquée</span>
+            </button>
           </div>
-          <div class="cart-summary-total">
-            <span class="cart-summary-label">Cumul panier :</span>
-            <strong class="cart-summary-amount font-mono">{{ formatCurrency(totalAmount) }}</strong>
+
+          <div class="footer-right-total">
+            <span class="cumul-label">Cumul panier :</span>
+            <strong class="cumul-amount font-mono">{{ formatCurrency(activeTotalAmount) }}</strong>
+          </div>
+        </footer>
+      </section>
+
+      <!-- RIGHT: Compact No-Scroll Settlement Dock -->
+      <aside class="pos-right-dock">
+        <!-- High-Contrast Live Total Display -->
+        <div class="total-display-card">
+          <div class="total-display-meta">
+            <span class="tk-badge">TICKET #{{ activeTicket.ticketNumber }}</span>
+            <span class="tk-client-tag">{{ posStore.getTicketLabel(activeTicket, clientStore.clients) }}</span>
+          </div>
+          <div class="total-display-value font-mono">
+            {{ formatCurrency(activeTotalAmount) }}
           </div>
         </div>
-      </div>
 
-      <!-- Right Column: Summary & Payment -->
-      <div class="pos-sidebar card">
-        <h3>Détails & Règlement</h3>
-
-        <div class="sidebar-form">
-          <!-- Employee -->
-          <div class="app-input-group">
-            <label class="input-label">Agent Commercial / Vendeur</label>
-            <select
-              v-model.number="selectedEmployeeId"
-              class="app-select"
-            >
-              <option :value="null">-- Non spécifié --</option>
-              <option v-for="emp in employees" :key="emp.id" :value="emp.id">
-                {{ emp.fullName }} ({{ emp.position }})
-              </option>
-            </select>
-          </div>
-
-          <!-- Date -->
-          <div class="app-input-group">
-            <label class="input-label">Date de la Vente</label>
-            <input
-              v-model="saleDate"
-              type="datetime-local"
-              step="1"
-              class="app-input"
-              required
-            />
-          </div>
-
-          <!-- Client Selection -->
-          <div class="app-input-group">
-            <label class="input-label">Compte Client *</label>
-            <AppClientCombobox
-              v-model="selectedClientId"
-              placeholder="Taper nom, code ou téléphone..."
-              @select="onClientSelect"
-            />
-
-            <!-- Client Real-time Balance Badge -->
-            <div v-if="selectedClient" class="client-balance-box">
-              <span class="balance-title">Solde Actuel :</span>
-              <strong :class="['balance-amount', selectedClient.currentBalance > 0 ? 'debt' : (selectedClient.currentBalance < 0 ? 'credit' : 'settled')]">
-                {{ formatCurrency(selectedClient.currentBalance) }}
-              </strong>
-              <span v-if="selectedClient.currentBalance < 0" class="advance-notice">
-                💡 Avance disponible de {{ formatCurrency(Math.abs(selectedClient.currentBalance)) }}
+        <!-- Scrollable inner section ONLY if screen is ultra-short -->
+        <div class="dock-fields-scroll">
+          <!-- Client Selection + Inline Solde -->
+          <div class="dock-section">
+            <div class="dock-label-row">
+              <label class="dock-label">Client</label>
+              <span
+                v-if="selectedClient"
+                :class="[
+                  'inline-solde-pill font-mono',
+                  selectedClient.currentBalance > 0 ? 'is-debt' : selectedClient.currentBalance < 0 ? 'is-credit' : 'is-zero',
+                ]"
+                title="Solde actuel du compte client"
+              >
+                Solde: {{ formatCurrency(selectedClient.currentBalance) }}
               </span>
             </div>
+            <AppClientCombobox
+              v-model="activeTicket.clientId"
+              placeholder="Client (nom, code, tél)..."
+              @select="handleClientSelect"
+            />
           </div>
 
-          <!-- Customer details text -->
-          <AppInput
-            v-model="customerName"
-            label="Nom sur Facture"
-            :placeholder="selectedClient?.isDefault ? 'Nom du Client' : 'Nom du Client'"
-          />
-
-          <AppInput
-            v-model="customerPhone"
-            label="Téléphone"
-            :placeholder="selectedClient?.isDefault ? 'Numéro du Client' : 'Numéro du Client'"
-          />
-
-          <!-- Payment Condition Section -->
-          <div class="payment-condition-box">
-            <label class="input-label font-bold">Conditions de Règlement *</label>
-
-            <!-- Walk-in Cash Only Notice -->
-            <div v-if="selectedClient?.isDefault" class="walkin-cash-notice">
-              <span>💡 Le <strong>Client Passager</strong> règle obligatoirement au <strong>comptant (100%)</strong>. Les options de crédit/acompte sont réservées aux comptes clients réguliers.</span>
+          <!-- Advance Credit Toggle (only when client has available advance) -->
+          <div v-if="isAdvanceCreditAvailable" class="advance-compact-box">
+            <label class="advance-check-row">
+              <input v-model="activeTicket.useAdvanceCredit" type="checkbox" />
+              <span>
+                Imputer avoir (<strong class="font-mono text-success">{{ formatCurrency(clientAvailableAdvance) }}</strong>)
+              </span>
+            </label>
+            <div v-if="activeTicket.useAdvanceCredit" class="advance-compact-math font-mono">
+              <span>Déduit: -{{ formatCurrency(effectiveAdvanceDeduction) }}</span>
+              <strong>Net: {{ formatCurrency(netRemainingAfterAdvance) }}</strong>
             </div>
+          </div>
 
-            <!-- Advance Credit Banner & Toggle -->
-            <div v-else-if="isAdvanceCreditAvailable" class="advance-credit-banner">
-              <div class="advance-credit-header">
-                <div class="advance-credit-info">
-                  <span class="advance-badge">💡 Avoir disponible</span>
-                  <strong class="text-success font-mono">{{ formatCurrency(clientAvailableAdvance) }}</strong>
-                </div>
-                <label class="advance-toggle-label">
-                  <input v-model="useAdvanceCredit" type="checkbox" class="advance-checkbox" />
-                  <span class="font-bold">Imputer l'avoir disponible sur cette facture</span>
-                </label>
+          <!-- Collapsible Extra Metadata (Vendeur, Date, Nom sur facture, Tél) -->
+          <div class="extra-details-accordion">
+            <button
+              type="button"
+              class="accordion-trigger"
+              @click="showExtraDetails = !showExtraDetails"
+            >
+              <span class="acc-title">{{ extraDetailsSummary }}</span>
+              <span class="acc-chevron">{{ showExtraDetails ? '▲' : '▼' }}</span>
+            </button>
+
+            <div v-if="showExtraDetails" class="accordion-body">
+              <div class="compact-field">
+                <label class="mini-field-label">Vendeur</label>
+                <select v-model.number="activeTicket.employeeId" class="compact-select">
+                  <option :value="null">-- Non spécifié --</option>
+                  <option v-for="emp in employees" :key="emp.id" :value="emp.id">
+                    {{ emp.fullName }}
+                  </option>
+                </select>
               </div>
-
-              <div v-if="useAdvanceCredit" class="advance-deduction-summary">
-                <div class="advance-math-row">
-                  <span>Total de la facture :</span>
-                  <span class="font-mono">{{ formatCurrency(totalAmount) }}</span>
-                </div>
-                <div class="advance-math-row text-success">
-                  <span>Avoir client déduit :</span>
-                  <span class="font-mono font-bold">- {{ formatCurrency(effectiveAdvanceDeduction) }}</span>
-                </div>
-                <div class="advance-math-row highlight-net">
-                  <span class="font-bold">Net restant à régler :</span>
-                  <span class="font-mono font-bold">{{ formatCurrency(netRemainingAfterAdvance) }}</span>
-                </div>
-                <div v-if="isFullyCoveredByAdvance" class="advance-covered-pill">
-                  ✔ Facture entièrement couverte par l'avoir client. Règlement comptant automatique (Payée à 100%).
-                </div>
-              </div>
-
-              <div v-else class="advance-optout-warning">
-                ⚠️ <strong>Avoir non appliqué :</strong> Le montant total sera traité sans toucher à l'avoir du client. Cette décision sera consignée dans le journal d'audit.
-              </div>
-            </div>
-
-            <!-- Condition Radios (if not 100% covered by advance credit) -->
-            <div v-if="!isFullyCoveredByAdvance" class="condition-radios">
-              <label class="condition-radio">
-                <input v-model="paymentCondition" type="radio" value="FULL_CASH" />
-                <div class="radio-content">
-                  <strong>{{ effectiveAdvanceDeduction > 0 ? 'Comptant sur le reste' : 'Comptant (Payé à 100%)' }}</strong>
-                  <span>{{ effectiveAdvanceDeduction > 0 ? `Règlement immédiat de ${formatCurrency(netRemainingAfterAdvance)}` : 'Règlement immédiat' }}</span>
-                </div>
-              </label>
-
-              <label :class="['condition-radio', { 'is-disabled': selectedClient?.isDefault }]">
+              <div class="compact-field">
+                <label class="mini-field-label">Date vente</label>
                 <input
-                  v-model="paymentCondition"
-                  type="radio"
-                  value="CREDIT"
-                  :disabled="selectedClient?.isDefault"
+                  v-model="activeTicket.saleDate"
+                  type="datetime-local"
+                  step="1"
+                  class="compact-input"
+                  @input="handleSaleDateInput"
                 />
-                <div class="radio-content">
-                  <strong>{{ effectiveAdvanceDeduction > 0 ? 'Reste à crédit (Dette)' : 'À Crédit (Non payé)' }}</strong>
-                  <span>{{ effectiveAdvanceDeduction > 0 ? `Ajoute ${formatCurrency(netRemainingAfterAdvance)} à la dette client` : 'Ajoute la dette au compte client' }}</span>
+              </div>
+              <div class="compact-two-col">
+                <div class="compact-field">
+                  <label class="mini-field-label">Nom facture</label>
+                  <input
+                    v-model="activeTicket.customerName"
+                    type="text"
+                    class="compact-input"
+                    placeholder="Nom client"
+                  />
                 </div>
-              </label>
+                <div class="compact-field">
+                  <label class="mini-field-label">Téléphone</label>
+                  <input
+                    v-model="activeTicket.customerPhone"
+                    type="text"
+                    class="compact-input"
+                    placeholder="0555..."
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
 
-              <label :class="['condition-radio', { 'is-disabled': selectedClient?.isDefault }]">
-                <input
-                  v-model="paymentCondition"
-                  type="radio"
-                  value="PARTIAL_DOWNPAYMENT"
-                  :disabled="selectedClient?.isDefault"
-                />
-                <div class="radio-content">
-                  <strong>{{ effectiveAdvanceDeduction > 0 ? 'Acompte sur le reste' : 'Acompte (Versement partiel)' }}</strong>
-                  <span>Paiement partiel à la caisse</span>
-                </div>
-              </label>
+          <!-- Payment Conditions -->
+          <div class="dock-section">
+            <div class="dock-label-row">
+              <label class="dock-label">Règlement</label>
+              <span v-if="selectedClient?.isDefault" class="walkin-hint">Comptant seul (Passager)</span>
             </div>
 
-            <!-- Downpayment amount input -->
-            <div v-if="paymentCondition === 'PARTIAL_DOWNPAYMENT' && !isFullyCoveredByAdvance" class="downpayment-input-group">
-              <label class="input-label">Montant de l'Acompte (DZD) * (Max: {{ formatCurrency(netRemainingAfterAdvance) }})</label>
+            <div v-if="isFullyCoveredByAdvance" class="covered-badge">
+              &#10003; Couvert à 100% par l'avoir client
+            </div>
+
+            <div v-else class="payment-pills">
+              <button
+                type="button"
+                class="pay-pill-btn"
+                :class="{ active: activeTicket.paymentCondition === 'FULL_CASH' }"
+                @click="setPaymentCondition('FULL_CASH')"
+              >
+                Comptant
+              </button>
+              <button
+                type="button"
+                class="pay-pill-btn"
+                :class="{ active: activeTicket.paymentCondition === 'CREDIT' }"
+                :disabled="selectedClient?.isDefault"
+                title="Réservé aux clients enregistrés"
+                @click="setPaymentCondition('CREDIT')"
+              >
+                Crédit
+              </button>
+              <button
+                type="button"
+                class="pay-pill-btn"
+                :class="{ active: activeTicket.paymentCondition === 'PARTIAL_DOWNPAYMENT' }"
+                :disabled="selectedClient?.isDefault"
+                title="Réservé aux clients enregistrés"
+                @click="setPaymentCondition('PARTIAL_DOWNPAYMENT')"
+              >
+                Acompte
+              </button>
+            </div>
+
+            <!-- Downpayment input -->
+            <div
+              v-if="activeTicket.paymentCondition === 'PARTIAL_DOWNPAYMENT' && !isFullyCoveredByAdvance"
+              class="inline-pay-row"
+            >
+              <label class="mini-field-label">Acompte (DA)</label>
               <input
-                v-model.number="downpaymentAmount"
+                v-model.number="activeTicket.downpaymentAmount"
                 type="number"
-                min="1"
+                min="0"
                 :max="netRemainingAfterAdvance"
                 step="any"
-                placeholder="0.00"
-                class="app-input"
-                required
+                class="compact-input font-mono text-right"
+                placeholder="0"
               />
             </div>
 
-            <!-- Payment Method (if cash paid > 0) -->
-            <div v-if="calculatedCashPaidAmount > 0" class="payment-method-group">
-              <label class="input-label">Mode d'Encaissement (pour le versement physique)</label>
-              <select v-model="paymentMethod" class="app-select">
-                <option value="CASH">Espèces</option>
-                <option value="CHECK">Chèque Bancaire</option>
-                <option value="BANK_TRANSFER">Virement Bancaire</option>
-                <option value="CARD">Carte Bancaire (CIB/Edahabia)</option>
-              </select>
+            <!-- Payment Method + Cash Rendu Monnaie -->
+            <div v-if="calculatedCashPaidAmount > 0" class="cash-settlement-grid">
+              <div class="inline-pay-row">
+                <label class="mini-field-label">Mode</label>
+                <select v-model="activeTicket.paymentMethod" class="compact-select">
+                  <option value="CASH">Espèces</option>
+                  <option value="CHECK">Chèque</option>
+                  <option value="BANK_TRANSFER">Virement</option>
+                  <option value="CARD">Carte (CIB/Edahabia)</option>
+                </select>
+              </div>
+
+              <div v-if="activeTicket.paymentMethod === 'CASH'" class="rendu-box">
+                <div class="rendu-input-row">
+                  <label class="rendu-label" for="pos-cash-received">Reçu (DA)</label>
+                  <input
+                    id="pos-cash-received"
+                    :value="activeTicket.amountReceived ?? ''"
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder="Montant reçu..."
+                    class="rendu-input font-mono"
+                    @input="handleAmountReceivedInput"
+                  />
+                </div>
+                <div v-if="changeDue !== null" class="rendu-result-row">
+                  <span>{{ changeDue >= 0 ? 'Rendu monnaie :' : 'Manque espèces :' }}</span>
+                  <strong :class="['font-mono', changeDue >= 0 ? 'rendu-ok' : 'rendu-short']">
+                    {{ formatCurrency(Math.abs(changeDue)) }}
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            <!-- Compact Remaining Debt / Paid Summary (only when relevant) -->
+            <div v-if="calculatedRemainingDebt > 0 || effectiveAdvanceDeduction > 0" class="mini-balance-summary">
+              <div class="mini-bal-row">
+                <span>Réglé immédiat :</span>
+                <strong class="font-mono text-success">{{ formatCurrency(calculatedPaidAmount) }}</strong>
+              </div>
+              <div v-if="calculatedRemainingDebt > 0" class="mini-bal-row">
+                <span>Reste dû (Dette) :</span>
+                <strong class="font-mono text-danger">{{ formatCurrency(calculatedRemainingDebt) }}</strong>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="summary-divider" />
-
-        <div class="summary-totals">
-          <div class="summary-row">
-            <span>Nombre d'articles :</span>
-            <strong>{{ lineItems.length }} {{ lineItems.length > 1 ? 'lignes' : 'ligne' }}</strong>
-          </div>
-          <div class="summary-row total-highlight">
-            <span>Total Facture :</span>
-            <span class="font-mono text-h2 font-bold">{{ formatCurrency(totalAmount) }}</span>
-          </div>
-
-          <div v-if="effectiveAdvanceDeduction > 0" class="summary-row text-success">
-            <span>Imputation Avoir Client :</span>
-            <strong class="font-mono font-bold">- {{ formatCurrency(effectiveAdvanceDeduction) }}</strong>
-          </div>
-
-          <div v-if="calculatedCashPaidAmount > 0" class="summary-row">
-            <span>Versement Immédiat ({{ paymentMethod }}) :</span>
-            <strong class="font-mono text-success">{{ formatCurrency(calculatedCashPaidAmount) }}</strong>
+        <!-- Pinned Bottom: Paper Format Selector + Primary Confirm Actions -->
+        <div class="dock-footer-actions">
+          <div class="print-format-row">
+            <span class="format-label">Papier :</span>
+            <div class="format-pills" role="group" aria-label="Format d'impression">
+              <button
+                v-for="fmt in printFormatOptions"
+                :key="fmt.value"
+                type="button"
+                class="format-pill-btn"
+                :class="{ active: posStore.printFormat === fmt.value }"
+                @click="posStore.setPrintFormat(fmt.value)"
+              >
+                {{ fmt.label }}
+              </button>
+            </div>
           </div>
 
-          <div class="summary-row">
-            <span>Total Règlement Immédiat :</span>
-            <strong class="font-mono text-success font-bold">{{ formatCurrency(calculatedPaidAmount) }}</strong>
-          </div>
+          <div class="confirm-buttons-stack">
+            <button
+              type="button"
+              class="btn-validate-print"
+              :disabled="submitting || activeTicket.lineItems.length === 0"
+              title="Enregistrer la vente et imprimer immédiatement (F12 ou Alt+P)"
+              @click="handleSubmitSale(true)"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                <polyline points="6 9 6 2 18 2 18 9" />
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                <rect x="6" y="14" width="12" height="8" />
+              </svg>
+              <span>{{ submitting ? 'Validation...' : 'Valider & Imprimer' }}</span>
+              <kbd class="btn-kbd">F12</kbd>
+            </button>
 
-          <div v-if="calculatedRemainingDebt > 0" class="summary-row">
-            <span>Reste à percevoir (Dette) :</span>
-            <strong class="text-danger font-bold font-mono">{{ formatCurrency(calculatedRemainingDebt) }}</strong>
-          </div>
-          <div v-else class="summary-row">
-            <span>Reste Dû :</span>
-            <strong class="text-success font-bold font-mono">0,00 DZD (Soldée)</strong>
+            <button
+              type="button"
+              class="btn-validate-only"
+              :disabled="submitting || activeTicket.lineItems.length === 0"
+              title="Enregistrer la vente sans imprimer et passer au ticket suivant (Ctrl+Entrée)"
+              @click="handleSubmitSale(false)"
+            >
+              <span>&#10003; Valider sans imprimer</span>
+              <kbd class="btn-kbd dark">Ctrl+↵</kbd>
+            </button>
           </div>
         </div>
+      </aside>
+    </div>
 
-        <AppButton
-          type="submit"
-          variant="primary"
-          size="lg"
-          :loading="submitting"
-        >
-          Confirmer la Facture ({{ formatCurrency(totalAmount) }})
-        </AppButton>
-      </div>
-    </form>
+    <!-- Guarded Non-Empty Ticket Close Confirmation -->
+    <ConfirmDialog
+      v-model="showCloseConfirm"
+      title="Fermer ce ticket en cours ?"
+      :message="
+        pendingCloseTicket
+          ? `Le Ticket #${pendingCloseTicket.ticketNumber} (${posStore.getTicketLabel(pendingCloseTicket, clientStore.clients)}) contient ${pendingCloseTicket.lineItems.length} article(s) pour un total de ${formatCurrency(posStore.getTicketTotal(pendingCloseTicket))}. Voulez-vous vraiment l'abandonner ?`
+          : ''
+      "
+      confirm-text="Abandonner le ticket"
+      cancel-text="Garder ouvert"
+      variant="danger"
+      @confirm="confirmClosePendingTicket"
+    />
   </div>
 </template>
 
 <style scoped>
-.pos-view {
+/* Full-viewport zero-page-scroll POS counter workspace */
+.pos-workspace {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 8px;
+  height: calc(100vh - 84px);
+  margin: -12px;
+  min-height: 520px;
+  overflow: hidden;
 }
 
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.error-alert {
-  background-color: var(--color-danger-bg, rgba(239, 68, 68, 0.1));
-  color: var(--color-danger, #ef4444);
-  border: 1px solid var(--color-danger-border, rgba(239, 68, 68, 0.3));
-  padding: 12px 16px;
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-}
-
-.pos-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 16px;
-  align-items: start;
-}
-
-.pos-main {
-  position: sticky;
-  top: 76px;
-  max-height: calc(100vh - 92px);
-  display: flex;
-  flex-direction: column;
-  align-self: start;
-  min-width: 0;
-}
-
-.card-header {
+.pos-alert {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 600;
   flex-shrink: 0;
 }
 
-.card-header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+.pos-alert.is-error {
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger);
+  border: 1px solid var(--color-danger-border);
 }
 
-.card-header h3 {
-  margin: 0;
+.pos-alert.is-success {
+  background-color: var(--color-success-bg);
+  color: var(--color-success);
+  border: 1px solid var(--color-success-border);
+}
+
+.alert-dismiss {
+  border: none;
+  background: transparent;
+  color: inherit;
   font-size: 16px;
-  font-weight: 600;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.pos-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 335px;
+  gap: 10px;
+}
+
+/* LEFT WORKSPACE */
+.pos-left-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  box-shadow: var(--shadow-sm);
+}
+
+.cart-table-container {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg);
+}
+
+.cart-empty-state {
+  height: 100%;
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  color: var(--color-text-secondary);
+  gap: 8px;
+}
+
+.empty-icon {
+  color: var(--color-text-tertiary);
+}
+
+.empty-title {
+  font-size: 15px;
+  font-weight: 700;
   color: var(--color-text-primary);
 }
 
-.price-tier-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 6px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-}
-
-.tier-switcher-label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  margin-right: 2px;
-}
-
-.tier-switch-btn {
-  padding: 3px 8px;
-  font-size: 11.5px;
-  font-weight: 600;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.tier-switch-btn:hover {
-  color: var(--color-primary);
-  background: rgba(59, 130, 246, 0.08);
-}
-
-.tier-switch-btn.active {
-  background: var(--color-primary);
-  color: #ffffff;
-}
-
-.add-row-btn {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  color: var(--color-primary);
-  font-weight: 600;
+.empty-subtitle {
   font-size: 13px;
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all var(--transition-fast);
 }
 
-.add-row-btn:hover {
-  background-color: var(--color-primary-subtle, rgba(59, 130, 246, 0.1));
+.empty-subtitle kbd,
+.empty-shortcuts kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-dark);
+  background-color: var(--color-bg-subtle);
+  color: var(--color-text-primary);
 }
 
-.items-table-wrapper {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: auto;
-  min-height: 0;
+.empty-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 11.5px;
 }
 
-.items-table {
+.cart-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
-.items-table th {
+.cart-table thead th {
   position: sticky;
   top: 0;
-  background: var(--color-bg);
   z-index: 2;
-  box-shadow: 0 1px 0 var(--color-border);
-  text-align: left;
-  padding: 8px 6px;
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  font-size: 12px;
+  background-color: var(--color-bg-subtle);
   border-bottom: 1px solid var(--color-border);
-}
-
-.pos-cart-footer {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  margin-top: 10px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-}
-
-.cart-summary-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.cart-summary-badge {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--color-primary);
-  background: var(--color-primary-subtle, rgba(59, 130, 246, 0.1));
-  padding: 2px 8px;
-  border-radius: var(--radius-full, 9999px);
-}
-
-.cart-summary-units {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.cart-summary-total {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.cart-summary-label {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-  font-weight: 500;
-}
-
-.cart-summary-amount {
-  font-size: 15px;
-  color: var(--color-primary);
+  padding: 7px 8px;
+  font-size: 11px;
   font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-secondary);
+  text-align: left;
 }
 
-.items-table td {
-  padding: 6px 4px;
-  border-bottom: 1px solid var(--color-border-subtle, rgba(0, 0, 0, 0.04));
+.cart-table tbody td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-border-subtle);
   vertical-align: middle;
 }
 
-.col-product {
-  width: 44%;
+.cart-row {
+  transition: background-color 220ms ease;
+}
+
+.cart-row:hover {
+  background-color: var(--color-bg-subtle);
+}
+
+.cart-row.has-deficit {
+  background-color: rgba(255, 252, 239, 0.7);
+}
+
+.cart-row.is-flashed {
+  background-color: #e0f2fe !important;
+}
+
+.c-prod {
   min-width: 180px;
 }
 
-.col-avail {
-  width: 70px;
-  min-width: 65px;
-  text-align: center;
+.prod-name {
+  font-weight: 600;
+  color: var(--color-text-primary);
+  font-size: 12.5px;
+}
+
+.prod-sub-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+}
+
+.prod-ref {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.prod-brand {
+  font-size: 10.5px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  padding: 0 5px;
+  border-radius: 4px;
+}
+
+.c-stock {
+  width: 108px;
   white-space: nowrap;
 }
 
-.col-price {
-  width: 118px;
-  min-width: 104px;
+.cart-stock-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
 }
 
-.price-cell-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+.cart-stock-badge.is-ok {
+  background-color: var(--color-success-bg);
+  color: var(--color-success);
 }
 
-.line-tier-pills {
+.cart-stock-badge.is-warn {
+  background-color: var(--color-warning-bg);
+  color: var(--color-warning);
+  border: 1px solid var(--color-warning-border);
+}
+
+.cross-tab-note {
+  font-size: 10px;
+  color: var(--color-warning);
+  margin-top: 2px;
+}
+
+.c-qty {
+  width: 72px;
+}
+
+.inline-qty-input {
+  width: 60px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border-dark);
+  border-radius: 6px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg);
+  outline: none;
+}
+
+.inline-qty-input:focus {
+  border-color: var(--color-primary);
+}
+
+.c-price {
+  width: 170px;
+}
+
+.price-inline-wrap {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 3px;
+  gap: 4px;
+}
+
+.inline-price-input {
+  width: 92px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border-dark);
+  border-radius: 6px;
+  text-align: right;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg);
+  outline: none;
+}
+
+.inline-price-input:focus {
+  border-color: var(--color-primary);
+}
+
+.mini-tier-group {
+  display: inline-flex;
+  gap: 2px;
 }
 
 .mini-tier-btn {
-  height: 18px;
-  min-width: 22px;
-  padding: 0 5px;
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-dark);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: 10px;
   font-weight: 700;
-  border: 1px solid var(--color-border);
-  border-radius: 3px;
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
   cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.mini-tier-btn:hover:not(:disabled) {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
 }
 
 .mini-tier-btn.active {
@@ -1000,663 +1346,656 @@ async function handleSubmitSale() {
 }
 
 .mini-tier-btn:disabled {
-  opacity: 0.35;
+  opacity: 0.3;
   cursor: not-allowed;
 }
 
-.col-qty {
-  width: 65px;
-  min-width: 55px;
-}
-
-.col-subtotal {
-  width: 110px;
-  min-width: 95px;
+.c-sub {
+  width: 116px;
   text-align: right;
   white-space: nowrap;
 }
 
-.col-action {
-  width: 72px;
-  min-width: 72px;
-  text-align: center;
-}
-
-.price-input {
-  width: 100%;
-  height: 38px;
+.cart-table thead th.c-sub,
+.cart-table thead th.c-margin {
   text-align: right;
-  padding: 6px 8px;
 }
 
-.qty-input {
-  width: 100%;
-  height: 38px;
+.c-margin {
+  width: 102px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.margin-val {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.margin-val.is-pos {
+  color: var(--color-success);
+}
+
+.margin-val.is-neg {
+  color: var(--color-danger);
+}
+
+.c-act {
+  width: 34px;
   text-align: center;
-  padding: 6px 4px;
 }
 
-.remove-btn {
+.row-del-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.row-del-btn:hover {
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+/* Persistent Cart Running Summary Footer */
+.pos-cart-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.footer-left-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stat-pill {
+  background-color: var(--color-surface-hover);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.stat-units {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.margin-eye-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid rgba(239, 68, 68, 0.25);
-  background: rgba(239, 68, 68, 0.06);
-  color: var(--color-danger, #ef4444);
-  border-radius: var(--radius-sm, 6px);
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-dark);
+  background-color: var(--color-bg);
+  color: var(--color-text-primary);
+  font-size: 12px;
   cursor: pointer;
-  transition: all var(--transition-fast);
-  padding: 0;
+  transition: background-color var(--transition-fast);
 }
 
-.remove-btn:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.16);
-  border-color: #ef4444;
+.margin-eye-btn:hover {
+  background-color: var(--color-surface);
 }
 
-.remove-btn:disabled {
-  opacity: 0.2;
-  cursor: not-allowed;
-  border-color: transparent;
-  background: transparent;
+.margin-eye-btn.is-hidden {
+  color: var(--color-text-secondary);
 }
 
-.pos-sidebar {
+.margin-footer-text {
+  font-size: 11.5px;
+}
+
+.footer-right-total {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
+  align-items: baseline;
+  gap: 8px;
 }
 
-.pos-sidebar h3 {
-  margin: 0;
+.cumul-label {
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+
+.cumul-amount {
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 800;
   color: var(--color-text-primary);
 }
 
-.sidebar-form {
+/* RIGHT SETTLEMENT DOCK */
+.pos-right-dock {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+  min-height: 0;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  box-shadow: var(--shadow-sm);
 }
 
-.app-input-group {
+.total-display-card {
+  background-color: var(--color-primary);
+  color: #ffffff;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  flex-shrink: 0;
+}
+
+.total-display-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  opacity: 0.85;
+  margin-bottom: 3px;
+}
+
+.tk-badge {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tk-client-tag {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 190px;
+  font-weight: 600;
+}
+
+.total-display-value {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  text-align: right;
+  color: #86efac;
+}
+
+.dock-fields-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-right: 2px;
+}
+
+.dock-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dock-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dock-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.inline-solde-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.inline-solde-pill.is-debt {
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.inline-solde-pill.is-credit {
+  background-color: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.inline-solde-pill.is-zero {
+  background-color: var(--color-surface);
+  color: var(--color-text-secondary);
+}
+
+.walkin-hint {
+  font-size: 10.5px;
+  color: var(--color-text-secondary);
+}
+
+.advance-compact-box {
+  background-color: var(--color-success-bg);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-size: 11.5px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.input-label {
-  font-size: 12px;
+.advance-check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.advance-compact-math {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  padding-top: 3px;
+  border-top: 1px dashed var(--color-success-border);
+}
+
+.extra-details-accordion {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg-subtle);
+  overflow: hidden;
+}
+
+.accordion-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.accordion-trigger:hover {
+  color: var(--color-text-primary);
+  background-color: var(--color-surface);
+}
+
+.acc-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acc-chevron {
+  font-size: 9px;
+  flex-shrink: 0;
+}
+
+.accordion-body {
+  padding: 7px 9px 9px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background-color: var(--color-bg);
+}
+
+.compact-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.compact-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mini-field-label {
+  font-size: 11px;
   font-weight: 600;
   color: var(--color-text-secondary);
 }
 
-.app-input,
-.app-select {
+.compact-input,
+.compact-select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border-dark);
+  border-radius: 6px;
+  font-size: 12px;
+  background-color: var(--color-bg);
+  color: var(--color-text-primary);
+  outline: none;
   width: 100%;
-  padding: 8px 12px;
+}
+
+.compact-input:focus,
+.compact-select:focus {
+  border-color: var(--color-primary);
+}
+
+.covered-badge {
+  background-color: var(--color-success-bg);
+  color: var(--color-success);
+  border: 1px solid var(--color-success-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.payment-pills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.pay-pill-btn {
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-dark);
+  background-color: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.pay-pill-btn.active {
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+.pay-pill-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.inline-pay-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inline-pay-row .mini-field-label {
+  white-space: nowrap;
+}
+
+.inline-pay-row .compact-select,
+.inline-pay-row .compact-input {
+  max-width: 195px;
+}
+
+.cash-settlement-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rendu-box {
+  background-color: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rendu-input-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rendu-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+.rendu-input {
+  width: 140px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1.5px solid var(--color-border-dark);
+  border-radius: 6px;
   font-size: 13px;
-  background: var(--color-bg);
+  font-weight: 700;
+  text-align: right;
+  background-color: var(--color-bg);
   color: var(--color-text-primary);
   outline: none;
 }
 
-.client-balance-box {
-  display: flex;
-  flex-direction: column;
-  background: var(--color-bg-subtle, rgba(0, 0, 0, 0.02));
-  border: 1px solid var(--color-border-subtle, rgba(0, 0, 0, 0.05));
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
-  margin-top: 4px;
-  font-size: 12px;
+.rendu-input:focus {
+  border-color: var(--color-primary);
 }
 
-.balance-title {
-  color: var(--color-text-secondary);
-  font-size: 11px;
-}
-
-.balance-amount {
-  font-size: 14px;
-  margin: 2px 0;
-}
-
-.balance-amount.debt {
-  color: #ef4444;
-}
-
-.balance-amount.credit {
-  color: #10b981;
-}
-
-.balance-amount.settled {
-  color: #64748b;
-}
-
-.advance-notice {
-  font-size: 11px;
-  color: #10b981;
-  font-weight: 500;
-}
-
-.payment-condition-box {
-  background: var(--color-bg-subtle, rgba(0, 0, 0, 0.02));
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.walkin-cash-notice {
+.rendu-result-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: var(--radius-sm, 6px);
-  font-size: 11px;
-  color: #1e40af;
-  line-height: 1.35;
+  justify-content: space-between;
+  font-size: 12.5px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--color-border-dark);
 }
 
-.condition-radios {
+.rendu-ok {
+  color: var(--color-success);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.rendu-short {
+  color: var(--color-danger);
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.mini-balance-summary {
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 6px 8px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
+  font-size: 11.5px;
 }
 
-.condition-radio {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  cursor: pointer;
-  font-size: 12px;
-  padding: 4px;
-  border-radius: 4px;
-  transition: all var(--transition-fast);
-}
-
-.condition-radio.is-disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-  background-color: transparent;
-}
-
-.condition-radio input {
-  margin-top: 3px;
-}
-
-.radio-content {
-  display: flex;
-  flex-direction: column;
-}
-
-.radio-content strong {
-  color: var(--color-text-primary);
-}
-
-.radio-content span {
-  font-size: 11px;
-  color: var(--color-text-secondary);
-}
-
-.downpayment-input-group,
-.payment-method-group {
-  margin-top: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.summary-divider {
-  height: 1px;
-  background: var(--color-border);
-  margin: 4px 0;
-}
-
-.summary-totals {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.summary-row {
+.mini-bal-row {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
 }
 
-.total-highlight {
-  padding: 8px 0;
-  border-top: 1px dashed var(--color-border);
-  border-bottom: 1px dashed var(--color-border);
-}
-
-.debt-breakdown {
+/* Bottom Pinned Actions */
+.dock-footer-actions {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  padding: 6px 8px;
-  background: var(--color-bg-subtle);
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.print-format-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.format-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+
+.format-pills {
+  display: inline-flex;
+  background-color: var(--color-surface);
+  padding: 2px;
+  border-radius: 6px;
+  gap: 2px;
+}
+
+.format-pill-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.format-pill-btn.active {
+  background-color: var(--color-primary);
+  color: #ffffff;
+}
+
+.confirm-buttons-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.btn-validate-print {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
   border-radius: var(--radius-sm);
+  border: none;
+  background-color: var(--color-primary);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.btn-validate-print:hover:not(:disabled) {
+  background-color: var(--color-primary-hover);
+}
+
+.btn-validate-print:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-validate-only {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-dark);
+  background-color: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.btn-validate-only:hover:not(:disabled) {
+  background-color: var(--color-surface);
+}
+
+.btn-validate-only:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.btn-kbd.dark {
+  background: var(--color-surface-hover);
+  color: var(--color-text-secondary);
 }
 
 .font-mono {
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 .font-bold {
   font-weight: 700;
 }
 
-.text-danger {
-  color: #ef4444;
+.text-right {
+  text-align: right;
 }
 
 .text-success {
-  color: #10b981;
+  color: var(--color-success);
 }
 
-.text-h2 {
-  font-size: 18px;
+.text-danger {
+  color: var(--color-danger);
 }
 
-.advance-credit-banner {
-  background: var(--color-bg-subtle, #f8fafc);
-  border: 1px solid #10b981;
-  border-radius: var(--radius-md, 8px);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.advance-credit-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.advance-credit-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.advance-badge {
-  background: rgba(16, 185, 129, 0.15);
-  color: #059669;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 9999px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.advance-toggle-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  font-size: 12px;
-  user-select: none;
-}
-
-.advance-checkbox {
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
-  accent-color: #10b981;
-}
-
-.advance-deduction-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  background: var(--color-bg-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
-  padding: 8px 10px;
-  font-size: 12px;
-}
-
-.advance-math-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.highlight-net {
-  border-top: 1px dashed var(--color-border, #e2e8f0);
-  padding-top: 4px;
-  margin-top: 2px;
-  color: var(--color-text-primary);
-}
-
-.advance-covered-pill {
-  background: rgba(16, 185, 129, 0.12);
-  color: #065f46;
-  border: 1px solid rgba(16, 185, 129, 0.3);
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 11px;
-  margin-top: 4px;
-}
-
-.advance-optout-warning {
-  background: rgba(245, 158, 11, 0.12);
-  color: #92400e;
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  padding: 8px 10px;
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-/* Inter-Warehouse Shortfall & Split Indicators */
-.item-main-row.has-shortfall td {
-  border-bottom: none;
-  background: rgba(254, 242, 242, 0.35);
-}
-
-.item-main-row.has-allocations td {
-  border-bottom: none;
-  background: rgba(240, 253, 244, 0.35);
-}
-
-.item-shortfall-subrow td {
-  padding-top: 0;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.item-shortfall-subrow.is-warning td {
-  background: rgba(254, 242, 242, 0.35);
-}
-
-.item-shortfall-subrow.is-success td {
-  background: rgba(240, 253, 244, 0.35);
-}
-
-.col-subrow-status {
-  padding-left: 8px;
-  vertical-align: middle;
-}
-
-.shortfall-status-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.shortfall-chip {
-  background: #fee2e2;
-  color: #dc2626;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid #fca5a5;
-  letter-spacing: 0.2px;
-}
-
-.allocated-chip {
-  background: #dcfce7;
-  color: #15803d;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid #86efac;
-}
-
-.shortfall-hint {
-  font-size: 11px;
-  color: #64748b;
-  font-weight: 500;
-}
-
-.col-subrow-action {
-  padding: 2px 4px 6px 4px;
-  vertical-align: middle;
-}
-
-.col-subrow-spacer {
-  width: 72px;
-  min-width: 72px;
-}
-
-.btn-split-modal-trigger {
-  width: 100%;
-  height: 34px;
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1.5px solid #93c5fd;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 0 12px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.08);
-}
-
-.btn-split-modal-trigger:hover {
-  background: #2563eb;
-  color: #ffffff;
-  border-color: #2563eb;
-  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
-  transform: translateY(-1px);
-}
-
-.btn-split-modal-trigger:active {
-  transform: translateY(0);
-}
-
-.btn-split-modal-trigger.is-allocated {
-  background: #f0fdf4;
-  color: #15803d;
-  border-color: #86efac;
-  box-shadow: 0 1px 2px rgba(22, 163, 74, 0.08);
-}
-
-.btn-split-modal-trigger.is-allocated:hover {
-  background: #16a34a;
-  color: #ffffff;
-  border-color: #16a34a;
-  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.25);
-}
-
-.trigger-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.row-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-
-.action-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  background: transparent;
-  padding: 0;
-}
-
-.transfer-icon-btn {
-  color: #64748b;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-}
-
-.transfer-icon-btn:hover:not(:disabled) {
-  background: #eff6ff;
-  color: #2563eb;
-  border-color: #93c5fd;
-}
-
-.transfer-icon-btn:disabled {
-  opacity: 0.28;
-  cursor: not-allowed;
-  background: #f8fafc;
-  border-color: #e2e8f0;
-  color: #94a3b8;
-  pointer-events: auto;
-}
-
-.transfer-icon-btn:disabled:hover {
-  background: #f8fafc;
-  border-color: #e2e8f0;
-  color: #94a3b8;
-  transform: none;
-  box-shadow: none;
-}
-
-.transfer-icon-btn.is-shortfall {
-  color: #dc2626;
-  background: #fee2e2;
-  border-color: #fca5a5;
-  cursor: pointer;
-}
-
-.transfer-icon-btn.is-shortfall:hover:not(:disabled) {
-  background: #fecaca;
-  border-color: #f87171;
-  color: #b91c1c;
-}
-
-.transfer-icon-btn.is-active {
-  color: #15803d;
-  background: #dcfce7;
-  border-color: #86efac;
-  cursor: pointer;
-}
-
-.transfer-icon-btn.is-active:hover:not(:disabled) {
-  background: #bbf7d0;
-  border-color: #4ade80;
-  color: #166534;
-}
-
-.shortfall-chip.clickable,
-.allocated-chip.clickable {
-  cursor: pointer;
-  user-select: none;
-  transition: all 0.15s ease;
-}
-
-.shortfall-chip.clickable:hover {
-  background: #fecaca;
-  border-color: #f87171;
-  color: #b91c1c;
-}
-
-.allocated-chip.clickable:hover {
-  background: #bbf7d0;
-  border-color: #4ade80;
-}
-
-/* Pickup Slips Modal */
-.vouchers-modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.vouchers-alert-success {
-  background: #ecfdf5;
-  border: 1px solid #a7f3d0;
-  color: #065f46;
-  padding: 10px 14px;
-  border-radius: 6px;
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.voucher-tabs {
-  display: flex;
-  gap: 8px;
-  border-bottom: 1px solid #e2e8f0;
-  padding-bottom: 8px;
-  overflow-x: auto;
-}
-
-.voucher-tab-btn {
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 6px 12px;
-  border-radius: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.15s;
-}
-
-.voucher-tab-btn.active {
-  background: #1e3a8a;
-  color: white;
-  border-color: #1e3a8a;
-}
-
-.voucher-preview-area {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 16px;
-  max-height: 520px;
-  overflow-y: auto;
-}
-
-.voucher-modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  width: 100%;
-}
-
-@media (max-width: 1024px) {
-  .pos-layout {
+@media (max-width: 1050px) {
+  .pos-workspace {
+    height: auto;
+    overflow: visible;
+  }
+  .pos-body {
     grid-template-columns: 1fr;
   }
-
-  .pos-main {
-    position: static;
-    max-height: none;
-  }
-
-  .items-table-wrapper {
-    max-height: 480px;
+  .cart-table-container {
+    max-height: 420px;
   }
 }
 </style>

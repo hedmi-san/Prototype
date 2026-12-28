@@ -131,10 +131,10 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req: AuthR
       priorPeriodLabel = 'vs mois précédent';
     }
 
-    // 1. Stock Valuation
+    // 1. Stock Valuation (floor negative stock at 0 so deficits do not distort valuation)
     const stockRes = await query(`
-      SELECT SUM(s.physical_quantity * p.purchase_price) as total_valuation,
-             SUM(s.physical_quantity) as total_items,
+      SELECT SUM(GREATEST(s.physical_quantity, 0) * p.purchase_price) as total_valuation,
+             SUM(GREATEST(s.physical_quantity, 0)) as total_items,
              COUNT(DISTINCT s.product_id) as total_products
       FROM stock s
       JOIN products p ON s.product_id = p.id
@@ -336,9 +336,9 @@ router.get('/stock-valuation', authenticate, async (req: AuthRequest, res) => {
              s.physical_quantity as available_quantity,
              p.purchase_price as current_purchase_price,
              p.sale_price as current_sale_price,
-             (s.physical_quantity * p.purchase_price) as valuation_purchase,
-             (s.physical_quantity * p.sale_price) as valuation_sale,
-             ((s.physical_quantity * p.sale_price) - (s.physical_quantity * p.purchase_price)) as potential_margin
+             (GREATEST(s.physical_quantity, 0) * p.purchase_price) as valuation_purchase,
+             (GREATEST(s.physical_quantity, 0) * p.sale_price) as valuation_sale,
+             ((GREATEST(s.physical_quantity, 0) * p.sale_price) - (GREATEST(s.physical_quantity, 0) * p.purchase_price)) as potential_margin
       FROM stock s
       JOIN products p ON s.product_id = p.id
       ORDER BY p.name ASC

@@ -118,6 +118,7 @@ export interface Sale {
   clientName?: string | null;
   clientCode?: string | null;
   clientIsDefault?: boolean;
+  clientBalance?: number;
   clientAddress?: string | null;
   clientRc?: string | null;
   clientNif?: string | null;

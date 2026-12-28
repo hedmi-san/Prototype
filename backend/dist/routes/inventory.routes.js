@@ -98,7 +98,7 @@ router.get('/stock', authenticate, async (req, res) => {
              p.purchase_price as product_purchase_price, p.sale_price as product_sale_price,
              p.retail_price as product_retail_price, p.repairer_price as product_repairer_price,
              p.purchase_price, p.sale_price, p.retail_price, p.repairer_price,
-             (s.physical_quantity * p.purchase_price) as total_valuation,
+             (GREATEST(s.physical_quantity, 0) * p.purchase_price) as total_valuation,
              p.min_stock_alert, s.updated_at
       ${baseWhere}
       ${filteredWhereSql}
@@ -117,7 +117,7 @@ router.get('/stock', authenticate, async (req, res) => {
             productCategoryName: row.product_category_name || null,
             productUnit: row.product_unit,
             productBoxSize: Number(row.product_box_size || 0),
-            boxCount: Number(row.product_box_size) > 0 ? Math.floor(Number(row.physical_quantity) / Number(row.product_box_size)) : 0,
+            boxCount: Number(row.product_box_size) > 0 ? Math.floor(Math.max(0, Number(row.physical_quantity)) / Number(row.product_box_size)) : 0,
             productPurchasePrice: Number(row.product_purchase_price),
             productSalePrice: Number(row.product_sale_price),
             productRetailPrice: Number(row.product_retail_price ?? 0),
@@ -163,7 +163,7 @@ router.get('/export/csv', authenticate, async (req, res) => {
              s.physical_quantity,
              s.physical_quantity as available_quantity,
              p.purchase_price, p.sale_price, p.retail_price, p.repairer_price,
-             (s.physical_quantity * p.purchase_price) as total_valuation,
+             (GREATEST(s.physical_quantity, 0) * p.purchase_price) as total_valuation,
              p.min_stock_alert, s.updated_at
       FROM stock s
       JOIN products p ON s.product_id = p.id
@@ -227,7 +227,7 @@ router.get('/export/csv', authenticate, async (req, res) => {
             { header: 'Marque', key: 'brand' },
             { header: 'Catégorie', key: 'category_name', format: (r) => r.category_name || 'Non catégorisé' },
             { header: 'Colisage (Pcs/Carton)', key: 'box_size', format: (r) => (r.box_size ? String(r.box_size) : '—') },
-            { header: 'Nombre de Cartons', format: (r) => (r.box_size > 0 ? String(Math.floor(r.physical_quantity / r.box_size)) : '—') },
+            { header: 'Nombre de Cartons', format: (r) => (r.box_size > 0 ? String(Math.floor(Math.max(0, Number(r.physical_quantity)) / r.box_size)) : '—') },
             { header: 'Quantité en Stock', key: 'physical_quantity' },
             { header: 'Seuil Alerte Min', key: 'min_stock_alert' },
             {

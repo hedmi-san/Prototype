@@ -665,13 +665,15 @@ async function handleSaveReceipt() {
             </div>
           </td>
           <td>
-            <div class="font-mono font-bold">{{ formatNumber(stock.physicalQuantity) }}</div>
+            <div class="font-mono font-bold" :class="{ 'text-danger': stock.physicalQuantity < 0 }">
+              {{ formatNumber(stock.physicalQuantity) }}
+            </div>
           </td>
           <td class="font-mono">
             <template v-if="stock.productBoxSize && stock.productBoxSize > 0">
-              <span class="font-bold">{{ formatNumber(Math.floor(stock.physicalQuantity / stock.productBoxSize)) }}</span>
+              <span class="font-bold">{{ formatNumber(Math.floor(Math.max(0, stock.physicalQuantity) / stock.productBoxSize)) }}</span>
               <span class="text-caption text-muted" style="margin-left: 4px;">
-                {{ Math.floor(stock.physicalQuantity / stock.productBoxSize) > 1 ? 'Cartons' : 'Carton' }}
+                {{ Math.floor(Math.max(0, stock.physicalQuantity) / stock.productBoxSize) > 1 ? 'Cartons' : 'Carton' }}
               </span>
             </template>
             <span v-else class="text-muted">—</span>
@@ -679,7 +681,14 @@ async function handleSaveReceipt() {
           <td>
             <div class="available-cell">
               <AppBadge
-                v-if="stock.physicalQuantity === 0"
+                v-if="stock.physicalQuantity < 0"
+                variant="danger"
+                size="sm"
+              >
+                DÉFICIT
+              </AppBadge>
+              <AppBadge
+                v-else-if="stock.physicalQuantity === 0"
                 variant="danger"
                 size="sm"
               >

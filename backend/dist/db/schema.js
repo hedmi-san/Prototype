@@ -56,7 +56,7 @@ export async function initSchema() {
     CREATE TABLE IF NOT EXISTS stock (
       id SERIAL PRIMARY KEY,
       product_id INTEGER NOT NULL UNIQUE REFERENCES products(id) ON DELETE CASCADE,
-      physical_quantity INTEGER NOT NULL DEFAULT 0 CHECK(physical_quantity >= 0),
+      physical_quantity INTEGER NOT NULL DEFAULT 0,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
@@ -495,6 +495,24 @@ export async function initSchema() {
     SET unit_purchase_price = p.purchase_price
     FROM products p
     WHERE si.product_id = p.id AND si.unit_purchase_price IS NULL;
+  `);
+    // Drop non-negative check constraint on stock.physical_quantity to allow negative stock on POS sales/edits
+    await query(`
+    DO $$
+    DECLARE
+      con_name TEXT;
+    BEGIN
+      FOR con_name IN
+        SELECT c.conname
+        FROM pg_constraint c
+        JOIN pg_class t ON c.conrelid = t.oid
+        WHERE t.relname = 'stock'
+          AND c.contype = 'c'
+          AND pg_get_constraintdef(c.oid) ILIKE '%physical_quantity%'
+      LOOP
+        EXECUTE format('ALTER TABLE stock DROP CONSTRAINT IF EXISTS %I', con_name);
+      END LOOP;
+    END $$;
   `);
     // Ensure singleton company settings row exists with neutral defaults
     await query(`

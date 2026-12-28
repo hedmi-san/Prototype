@@ -969,7 +969,6 @@ async function handleSaveProduct() {
         <div class="pricing-tiers-box">
           <div class="pricing-tiers-header">
             <span class="pricing-tiers-title">Tarification de Vente (DA)</span>
-            <span class="pricing-tiers-subtitle" dir="rtl">أسعار البيع</span>
           </div>
           <div class="pricing-tiers-grid">
             <AppInput
