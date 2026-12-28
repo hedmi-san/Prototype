@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import type { Product } from '../../types';
+import { computed, ref } from 'vue';
+import type { Product, SellingPriceTier } from '../../types';
 import AppModal from '../common/AppModal.vue';
 import AppButton from '../common/AppButton.vue';
 import ProductPriceListDocument from './ProductPriceListDocument.vue';
 import ProductCatalogDocument from './ProductCatalogDocument.vue';
+
+type DocumentPriceMode = SellingPriceTier | 'all';
 
 interface Props {
   modelValue: boolean;
@@ -24,6 +26,15 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void;
   (e: 'update:documentType', type: 'price_list' | 'catalog'): void;
 }>();
+
+const selectedPriceMode = ref<DocumentPriceMode>('gros');
+
+const priceModeOptions: { value: DocumentPriceMode; label: string }[] = [
+  { value: 'gros', label: 'Prix Gros' },
+  { value: 'detail', label: 'Prix Détail' },
+  { value: 'reparateur', label: 'Prix Réparateur' },
+  { value: 'all', label: 'Tous les tarifs' },
+];
 
 const modalTitle = computed(() => {
   if (props.documentType === 'price_list') {
@@ -88,11 +99,29 @@ function handlePrint() {
       </div>
     </div>
 
+    <!-- Selling Price Tier Selector (Devis only) -->
+    <div v-if="documentType === 'price_list'" class="price-tier-toolbar">
+      <span class="tier-toolbar-label">Tarif affiché :</span>
+      <div class="tier-pills">
+        <button
+          v-for="opt in priceModeOptions"
+          :key="opt.value"
+          type="button"
+          class="tier-pill-btn"
+          :class="{ active: selectedPriceMode === opt.value }"
+          @click="selectedPriceMode = opt.value"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+    </div>
+
     <!-- Document Preview Sheet -->
     <div class="document-preview-container">
       <ProductPriceListDocument
         v-if="documentType === 'price_list'"
         :products="products"
+        :price-mode="selectedPriceMode"
       />
       <ProductCatalogDocument
         v-else-if="documentType === 'catalog'"
@@ -167,6 +196,54 @@ function handlePrint() {
   padding: 4px 10px;
   background-color: #f3f4f6;
   border-radius: 9999px;
+}
+
+.price-tier-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 6px 10px;
+  background-color: var(--color-bg, #ffffff);
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: var(--radius-md, 8px);
+}
+
+.tier-toolbar-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #6b7280);
+}
+
+.tier-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tier-pill-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--color-border, #d1d5db);
+  background: var(--color-surface, #f9fafb);
+  color: var(--color-text-secondary, #4b5563);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tier-pill-btn:hover {
+  color: var(--color-primary, #2563eb);
+  border-color: var(--color-primary, #2563eb);
+}
+
+.tier-pill-btn.active {
+  background-color: var(--color-primary, #2563eb);
+  color: #ffffff;
+  border-color: var(--color-primary, #2563eb);
 }
 
 .document-preview-container {

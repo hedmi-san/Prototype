@@ -404,7 +404,7 @@ function resetForNewPurchase() {
                         v-if="line.productId && line.catalogSalePrice > 0 && line.unitPrice >= line.catalogSalePrice"
                         class="margin-warn"
                       >
-                        Attention : coût ≥ prix de vente ({{ formatCurrency(line.catalogSalePrice) }})
+                        Attention : coût ≥ prix de vente gros ({{ formatCurrency(line.catalogSalePrice) }})
                       </div>
                     </td>
                     <td>

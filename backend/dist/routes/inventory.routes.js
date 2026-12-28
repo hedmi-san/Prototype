@@ -96,7 +96,8 @@ router.get('/stock', authenticate, async (req, res) => {
              s.physical_quantity,
              s.physical_quantity as available_quantity,
              p.purchase_price as product_purchase_price, p.sale_price as product_sale_price,
-             p.purchase_price, p.sale_price,
+             p.retail_price as product_retail_price, p.repairer_price as product_repairer_price,
+             p.purchase_price, p.sale_price, p.retail_price, p.repairer_price,
              (s.physical_quantity * p.purchase_price) as total_valuation,
              p.min_stock_alert, s.updated_at
       ${baseWhere}
@@ -119,10 +120,14 @@ router.get('/stock', authenticate, async (req, res) => {
             boxCount: Number(row.product_box_size) > 0 ? Math.floor(Number(row.physical_quantity) / Number(row.product_box_size)) : 0,
             productPurchasePrice: Number(row.product_purchase_price),
             productSalePrice: Number(row.product_sale_price),
+            productRetailPrice: Number(row.product_retail_price ?? 0),
+            productRepairerPrice: Number(row.product_repairer_price ?? 0),
             physicalQuantity: Number(row.physical_quantity),
             availableQuantity: Number(row.available_quantity),
             purchasePrice: Number(row.purchase_price),
             salePrice: Number(row.sale_price),
+            retailPrice: Number(row.retail_price ?? 0),
+            repairerPrice: Number(row.repairer_price ?? 0),
             totalValuation: Number(row.total_valuation),
             minStockAlert: Number(row.min_stock_alert),
             updatedAt: row.updated_at,
@@ -157,7 +162,7 @@ router.get('/export/csv', authenticate, async (req, res) => {
              p.box_size,
              s.physical_quantity,
              s.physical_quantity as available_quantity,
-             p.purchase_price, p.sale_price,
+             p.purchase_price, p.sale_price, p.retail_price, p.repairer_price,
              (s.physical_quantity * p.purchase_price) as total_valuation,
              p.min_stock_alert, s.updated_at
       FROM stock s
@@ -234,7 +239,9 @@ router.get('/export/csv', authenticate, async (req, res) => {
                         : 'Normal',
             },
             { header: 'Prix Achat Unitaire (DZD)', key: 'purchase_price' },
-            { header: 'Prix Vente Unitaire (DZD)', key: 'sale_price' },
+            { header: 'Prix Gros Unitaire (DZD)', key: 'sale_price' },
+            { header: 'Prix Détail Unitaire (DZD)', key: 'retail_price' },
+            { header: 'Prix Réparateur Unitaire (DZD)', key: 'repairer_price' },
             { header: 'Valorisation Totale (DZD)', key: 'total_valuation' },
             { header: 'Dernière Mise à Jour', key: 'updated_at' },
         ];

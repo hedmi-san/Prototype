@@ -212,6 +212,8 @@ function mapStockToProduct(s: Stock): Product {
     categoryName: s.productCategoryName ?? null,
     purchasePrice: s.productPurchasePrice || 0,
     salePrice: s.productSalePrice || 0,
+    retailPrice: s.productRetailPrice || 0,
+    repairerPrice: s.productRepairerPrice || 0,
     unit: s.productUnit || 'PIECE',
     boxSize: s.productBoxSize || 0,
     minStockAlert: s.minStockAlert,

@@ -7,6 +7,8 @@ export interface ExcelProductItem {
   stock: number;
   purchasePrice: number;
   salePrice: number;
+  retailPrice: number;
+  repairerPrice: number;
   tva: number;
   boxSize: number;
   minStockAlert: number;
@@ -63,6 +65,8 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
   let stockKey = '';
   let purchasePriceKey = '';
   let salePriceKey = '';
+  let retailPriceKey = '';
+  let repairerPriceKey = '';
   let tvaKey = '';
   let boxSizeKey = '';
   let minStockAlertKey = '';
@@ -77,7 +81,11 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
       stockKey = col;
     } else if (!purchasePriceKey && (norm.includes('pu achat') || norm.includes('prix achat') || norm.includes('achat'))) {
       purchasePriceKey = col;
-    } else if (!salePriceKey && (norm.includes('prix vente gros') || norm.includes('vente gros') || norm.includes('prix vente'))) {
+    } else if (!retailPriceKey && (norm.includes('detail') || norm.includes('prix det') || norm.includes('vente det'))) {
+      retailPriceKey = col;
+    } else if (!repairerPriceKey && (norm.includes('reparateur') || norm.includes('prix rep') || norm.includes('vente rep'))) {
+      repairerPriceKey = col;
+    } else if (!salePriceKey && (norm.includes('prix vente gros') || norm.includes('vente gros') || norm.includes('prix gros') || norm.includes('prix vente'))) {
       salePriceKey = col;
     } else if (!tvaKey && norm === 'tva') {
       tvaKey = col;
@@ -177,11 +185,51 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
           field: 'Prix Vente Gros',
           originalValue: String(rawSale),
           adjustedValue: 0,
-          message: `Prix de vente invalide ('${rawSale}') ajusté à 0.00 DZD.`,
+          message: `Prix de vente gros invalide ('${rawSale}') ajusté à 0.00 DZD.`,
         });
         salePrice = 0.0;
       } else {
         salePrice = Number(parsed.toFixed(2));
+      }
+    }
+
+    let retailPrice = 0.0;
+    const rawRetail = retailPriceKey ? row[retailPriceKey] : 0;
+    if (rawRetail !== undefined && rawRetail !== null && rawRetail !== '') {
+      const retailStr = String(rawRetail).trim().replace(',', '.');
+      const parsed = parseFloat(retailStr);
+      if (isNaN(parsed) || parsed < 0) {
+        anomalies.push({
+          row: rowNum,
+          code,
+          field: 'Prix Vente Détail',
+          originalValue: String(rawRetail),
+          adjustedValue: 0,
+          message: `Prix de vente détail invalide ('${rawRetail}') ajusté à 0.00 DZD.`,
+        });
+        retailPrice = 0.0;
+      } else {
+        retailPrice = Number(parsed.toFixed(2));
+      }
+    }
+
+    let repairerPrice = 0.0;
+    const rawRepairer = repairerPriceKey ? row[repairerPriceKey] : 0;
+    if (rawRepairer !== undefined && rawRepairer !== null && rawRepairer !== '') {
+      const repStr = String(rawRepairer).trim().replace(',', '.');
+      const parsed = parseFloat(repStr);
+      if (isNaN(parsed) || parsed < 0) {
+        anomalies.push({
+          row: rowNum,
+          code,
+          field: 'Prix Réparateur',
+          originalValue: String(rawRepairer),
+          adjustedValue: 0,
+          message: `Prix réparateur invalide ('${rawRepairer}') ajusté à 0.00 DZD.`,
+        });
+        repairerPrice = 0.0;
+      } else {
+        repairerPrice = Number(parsed.toFixed(2));
       }
     }
 
@@ -220,6 +268,8 @@ export async function parseStockExcel(file: File, defaultBrand = ''): Promise<Ex
       stock,
       purchasePrice,
       salePrice,
+      retailPrice,
+      repairerPrice,
       tva,
       boxSize,
       minStockAlert,

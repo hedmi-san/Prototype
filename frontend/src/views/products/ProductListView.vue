@@ -62,14 +62,17 @@ const productForm = ref({
   name: '',
   brand: '',
   categoryId: '' as string,
-  purchasePrice: 0,
-  salePrice: 0,
+  purchasePrice: 0 as number | string,
+  salePrice: 0 as number | string,
+  retailPrice: 0 as number | string,
+  repairerPrice: 0 as number | string,
   facturePrice: null as number | null,
   unit: 'PIECE',
   boxSize: 0,
   minStockAlert: 1,
 });
 const saving = ref(false);
+const saveError = ref('');
 const exporting = ref(false);
 
 // Document Preview Modal State
@@ -366,6 +369,7 @@ function handleSelectionAction(type: 'csv' | 'price_list' | 'catalog') {
 
 function openCreateModal() {
   editingProduct.value = null;
+  saveError.value = '';
   productForm.value = {
     reference: '',
     name: '',
@@ -373,6 +377,8 @@ function openCreateModal() {
     categoryId: '',
     purchasePrice: 0,
     salePrice: 0,
+    retailPrice: 0,
+    repairerPrice: 0,
     facturePrice: null,
     unit: 'PIECE',
     boxSize: 0,
@@ -383,6 +389,7 @@ function openCreateModal() {
 
 function openEditModal(product: Product) {
   editingProduct.value = product;
+  saveError.value = '';
   productForm.value = {
     reference: product.reference,
     name: product.name,
@@ -390,6 +397,8 @@ function openEditModal(product: Product) {
     categoryId: product.categoryId ? String(product.categoryId) : '',
     purchasePrice: product.purchasePrice,
     salePrice: product.salePrice,
+    retailPrice: product.retailPrice ?? 0,
+    repairerPrice: product.repairerPrice ?? 0,
     facturePrice: product.facturePrice ?? null,
     unit: product.unit,
     boxSize: product.boxSize || 0,
@@ -400,13 +409,23 @@ function openEditModal(product: Product) {
 
 async function handleSaveProduct() {
   saving.value = true;
+  saveError.value = '';
   try {
     const payload = {
-      ...productForm.value,
+      reference: productForm.value.reference,
+      name: productForm.value.name,
       brand: (productForm.value.brand && productForm.value.brand.trim())
         ? productForm.value.brand.trim()
         : (companyStore.profile.defaultBrand || ''),
       categoryId: productForm.value.categoryId ? Number(productForm.value.categoryId) : null,
+      purchasePrice: Math.max(0, Number(productForm.value.purchasePrice) || 0),
+      salePrice: Math.max(0, Number(productForm.value.salePrice) || 0),
+      retailPrice: Math.max(0, Number(productForm.value.retailPrice) || 0),
+      repairerPrice: Math.max(0, Number(productForm.value.repairerPrice) || 0),
+      facturePrice: productForm.value.facturePrice !== null && String(productForm.value.facturePrice) !== ''
+        ? Number(productForm.value.facturePrice)
+        : null,
+      unit: productForm.value.unit,
       boxSize: Math.max(0, Number(productForm.value.boxSize) || 0),
       minStockAlert: Math.max(0, Math.floor(Number(productForm.value.minStockAlert) || 0)),
     };
@@ -422,8 +441,9 @@ async function handleSaveProduct() {
       categoryStore.fetchCategories(true),
       productStore.fetchProducts(true),
     ]);
-  } catch (err) {
+  } catch (err: any) {
     console.error('Failed to save product', err);
+    saveError.value = err?.response?.data?.message || 'Échec de l\'enregistrement du produit.';
   } finally {
     saving.value = false;
   }
@@ -664,8 +684,12 @@ async function handleSaveProduct() {
             <option value="name_desc">Nom : Z ➔ A</option>
             <option value="category_asc">Catégorie : A ➔ Z</option>
             <option value="category_desc">Catégorie : Z ➔ A</option>
-            <option value="salePrice_asc">Prix Vente : Moins cher ➔ Plus cher</option>
-            <option value="salePrice_desc">Prix Vente : Plus cher ➔ Moins cher</option>
+            <option value="salePrice_asc">Prix Gros : Moins cher ➔ Plus cher</option>
+            <option value="salePrice_desc">Prix Gros : Plus cher ➔ Moins cher</option>
+            <option value="retailPrice_asc">Prix Détail : Moins cher ➔ Plus cher</option>
+            <option value="retailPrice_desc">Prix Détail : Plus cher ➔ Moins cher</option>
+            <option value="repairerPrice_asc">Prix Réparateur : Moins cher ➔ Plus cher</option>
+            <option value="repairerPrice_desc">Prix Réparateur : Plus cher ➔ Moins cher</option>
             <option value="purchasePrice_asc">Prix Achat : Moins cher ➔ Plus cher</option>
             <option value="purchasePrice_desc">Prix Achat : Plus cher ➔ Moins cher</option>
             <option value="reference_asc">Référence : A ➔ Z</option>
@@ -694,7 +718,7 @@ async function handleSaveProduct() {
     </div>
 
     <!-- Products Table -->
-    <AppTable :loading="loading" :empty="!products.length" empty-text="Aucun produit trouvé" :columns-count="9">
+    <AppTable :loading="loading" :empty="!products.length" empty-text="Aucun produit trouvé" :columns-count="11">
       <template #header>
         <th class="col-checkbox">
           <input
@@ -763,7 +787,7 @@ async function handleSaveProduct() {
         </th>
         <th>
           <button class="th-sort-btn" @click="toggleSort('salePrice')">
-            <span>Prix de Vente</span>
+            <span>Prix Gros</span>
             <span class="sort-indicator">
               <template v-if="sortBy === 'salePrice'">
                 {{ sortOrder === 'asc' ? '▲' : '▼' }}
@@ -772,7 +796,29 @@ async function handleSaveProduct() {
             </span>
           </button>
         </th>
-        <th>Marge Brute</th>
+        <th>
+          <button class="th-sort-btn" @click="toggleSort('retailPrice')">
+            <span>Prix Détail</span>
+            <span class="sort-indicator">
+              <template v-if="sortBy === 'retailPrice'">
+                {{ sortOrder === 'asc' ? '▲' : '▼' }}
+              </template>
+              <template v-else>▲▼</template>
+            </span>
+          </button>
+        </th>
+        <th>
+          <button class="th-sort-btn" @click="toggleSort('repairerPrice')">
+            <span>Prix Réparateur</span>
+            <span class="sort-indicator">
+              <template v-if="sortBy === 'repairerPrice'">
+                {{ sortOrder === 'asc' ? '▲' : '▼' }}
+              </template>
+              <template v-else>▲▼</template>
+            </span>
+          </button>
+        </th>
+        <th>Marge (Gros)</th>
         <th>Actions</th>
       </template>
       <template #body>
@@ -812,6 +858,14 @@ async function handleSaveProduct() {
           </td>
           <td class="font-mono">{{ formatCurrency(product.purchasePrice) }}</td>
           <td class="font-mono font-bold">{{ formatCurrency(product.salePrice) }}</td>
+          <td class="font-mono">
+            <span v-if="product.retailPrice > 0" class="font-bold">{{ formatCurrency(product.retailPrice) }}</span>
+            <span v-else class="text-muted">—</span>
+          </td>
+          <td class="font-mono">
+            <span v-if="product.repairerPrice > 0" class="font-bold">{{ formatCurrency(product.repairerPrice) }}</span>
+            <span v-else class="text-muted">—</span>
+          </td>
           <td class="font-mono text-success">
             +{{ formatCurrency(product.salePrice - product.purchasePrice) }}
           </td>
@@ -858,8 +912,11 @@ async function handleSaveProduct() {
     <AppModal
       v-model="showProductModal"
       :title="editingProduct ? 'Modifier la Fiche Produit' : 'Ajouter un Nouveau Produit'"
-      max-width="500px"
+      max-width="580px"
     >
+      <div v-if="saveError" class="modal-error-banner">
+        {{ saveError }}
+      </div>
       <form class="modal-form" @submit.prevent="handleSaveProduct">
         <AppInput
           v-model="productForm.reference"
@@ -874,20 +931,23 @@ async function handleSaveProduct() {
           placeholder="ex. Marteau Perforateur Professionnel 850W"
           required
         />
-        <AppInput
-          v-model="productForm.brand"
-          label="Marque / Fabricant"
-          placeholder="Ex: Marque"
-        />
-        <div class="modal-select-group">
-          <label class="modal-select-label" for="product-category-select">Catégorie</label>
-          <select id="product-category-select" v-model="productForm.categoryId" class="modal-select">
-            <option value="">Aucune / Non catégorisé</option>
-            <option v-for="cat in categoryStore.categories" :key="cat.id" :value="String(cat.id)">
-              {{ cat.name }}
-            </option>
-          </select>
+        <div class="form-row">
+          <AppInput
+            v-model="productForm.brand"
+            label="Marque / Fabricant"
+            placeholder="Ex: Marque"
+          />
+          <div class="modal-select-group">
+            <label class="modal-select-label" for="product-category-select">Catégorie</label>
+            <select id="product-category-select" v-model="productForm.categoryId" class="modal-select">
+              <option value="">Aucune / Non catégorisé</option>
+              <option v-for="cat in categoryStore.categories" :key="cat.id" :value="String(cat.id)">
+                {{ cat.name }}
+              </option>
+            </select>
+          </div>
         </div>
+
         <div class="form-row">
           <AppInput
             v-model="productForm.purchasePrice"
@@ -897,20 +957,46 @@ async function handleSaveProduct() {
             required
           />
           <AppInput
-            v-model="productForm.salePrice"
+            v-model="productForm.facturePrice"
             type="number"
-            label="Prix de Vente (DA)"
-            placeholder="0.00"
-            required
+            label="Prix Facture (DA)"
+            :placeholder="productForm.purchasePrice ? String(Math.round(Number(productForm.purchasePrice) * 0.30 * 100) / 100) : '0.00'"
+            hint="Défaut: Prix d'Achat × 0.30"
           />
         </div>
-        <AppInput
-          v-model="productForm.facturePrice"
-          type="number"
-          label="Prix Facture (DA)"
-          :placeholder="productForm.purchasePrice ? String(Math.round(Number(productForm.purchasePrice) * 0.30 * 100) / 100) : '0.00'"
-          hint="Défaut: Prix d'Achat × 0.30. Laisser vide pour le calcul auto."
-        />
+
+        <!-- Selling Price Tiers Section -->
+        <div class="pricing-tiers-box">
+          <div class="pricing-tiers-header">
+            <span class="pricing-tiers-title">Tarification de Vente (DA)</span>
+            <span class="pricing-tiers-subtitle" dir="rtl">أسعار البيع</span>
+          </div>
+          <div class="pricing-tiers-grid">
+            <AppInput
+              v-model="productForm.salePrice"
+              type="number"
+              label="Prix Gros (بالجملة)"
+              placeholder="0.00"
+              hint="سعر البيع بالجملة"
+              required
+            />
+            <AppInput
+              v-model="productForm.retailPrice"
+              type="number"
+              label="Prix Détail (بالتجزئة)"
+              placeholder="0.00"
+              hint="سعر البيع بالتجزئة"
+            />
+            <AppInput
+              v-model="productForm.repairerPrice"
+              type="number"
+              label="Prix Réparateur (للمصلحين)"
+              placeholder="0.00"
+              hint="سعر بيع للمصلحين"
+            />
+          </div>
+        </div>
+
         <div class="form-row">
           <AppInput
             v-model="productForm.unit"
@@ -1391,6 +1477,60 @@ async function handleSaveProduct() {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.modal-error-banner {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-danger-bg, rgba(239, 68, 68, 0.1));
+  border: 1px solid var(--color-danger-border, rgba(239, 68, 68, 0.3));
+  color: var(--color-danger, #ef4444);
+  font-size: 13px;
+}
+
+.pricing-tiers-box {
+  padding: 12px 14px;
+  background-color: var(--color-surface, #f8fafc);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: var(--radius-md, 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pricing-tiers-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  padding-bottom: 6px;
+}
+
+.pricing-tiers-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-primary);
+}
+
+.pricing-tiers-subtitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.pricing-tiers-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .pricing-tiers-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .modal-select-group {

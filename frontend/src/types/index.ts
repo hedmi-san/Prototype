@@ -27,6 +27,8 @@ export interface Category {
   updatedAt?: string;
 }
 
+export type SellingPriceTier = 'gros' | 'detail' | 'reparateur';
+
 export interface Product {
   id: number;
   reference: string;
@@ -37,6 +39,8 @@ export interface Product {
   description?: string;
   purchasePrice: number;
   salePrice: number;
+  retailPrice: number;
+  repairerPrice: number;
   facturePrice?: number | null;
   minStockAlert?: number;
   unit: string;
@@ -60,6 +64,8 @@ export interface Stock {
   boxCount?: number;
   productPurchasePrice: number;
   productSalePrice: number;
+  productRetailPrice?: number;
+  productRepairerPrice?: number;
   physicalQuantity: number;
   availableQuantity: number;
   minStockAlert?: number;
@@ -491,7 +497,7 @@ export interface PaginationParams {
   ids?: number[] | string;
 }
 
-export type ProductSortBy = 'name' | 'salePrice' | 'purchasePrice' | 'reference' | 'brand' | 'category' | 'createdAt' | 'id';
+export type ProductSortBy = 'name' | 'salePrice' | 'retailPrice' | 'repairerPrice' | 'purchasePrice' | 'reference' | 'brand' | 'category' | 'createdAt' | 'id';
 export type SortOrder = 'asc' | 'desc';
 
 export interface ProductQueryParams {

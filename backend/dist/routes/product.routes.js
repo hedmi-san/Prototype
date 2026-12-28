@@ -15,6 +15,8 @@ function mapProductRow(p) {
         description: p.description,
         purchasePrice: Number(p.purchase_price),
         salePrice: Number(p.sale_price),
+        retailPrice: Number(p.retail_price ?? 0),
+        repairerPrice: Number(p.repairer_price ?? 0),
         facturePrice: p.facture_price !== null && p.facture_price !== undefined ? Number(p.facture_price) : null,
         minStockAlert: p.min_stock_alert,
         unit: p.unit,
@@ -110,6 +112,10 @@ router.get('/', authenticate, async (req, res) => {
                 allOrderSql = `ORDER BY p.name ${sortOrder}, p.id ASC`;
             else if (sortBy === 'salePrice')
                 allOrderSql = `ORDER BY p.sale_price ${sortOrder}, p.id ASC`;
+            else if (sortBy === 'retailPrice')
+                allOrderSql = `ORDER BY p.retail_price ${sortOrder}, p.id ASC`;
+            else if (sortBy === 'repairerPrice')
+                allOrderSql = `ORDER BY p.repairer_price ${sortOrder}, p.id ASC`;
             else if (sortBy === 'purchasePrice')
                 allOrderSql = `ORDER BY p.purchase_price ${sortOrder}, p.id ASC`;
             else if (sortBy === 'reference')
@@ -138,6 +144,10 @@ router.get('/', authenticate, async (req, res) => {
             orderSql = `ORDER BY p.name ${sortOrder}, p.id ASC`;
         else if (sortBy === 'salePrice')
             orderSql = `ORDER BY p.sale_price ${sortOrder}, p.id ASC`;
+        else if (sortBy === 'retailPrice')
+            orderSql = `ORDER BY p.retail_price ${sortOrder}, p.id ASC`;
+        else if (sortBy === 'repairerPrice')
+            orderSql = `ORDER BY p.repairer_price ${sortOrder}, p.id ASC`;
         else if (sortBy === 'purchasePrice')
             orderSql = `ORDER BY p.purchase_price ${sortOrder}, p.id ASC`;
         else if (sortBy === 'reference')
@@ -235,7 +245,9 @@ router.get('/export/csv', authenticate, async (req, res) => {
             { header: 'Marque', key: 'brand' },
             { header: 'Catégorie', key: 'category_name', format: (p) => p.category_name || 'Non catégorisé' },
             { header: 'Prix Achat (DZD)', key: 'purchase_price' },
-            { header: 'Prix Vente (DZD)', key: 'sale_price' },
+            { header: 'Prix Gros (DZD)', key: 'sale_price' },
+            { header: 'Prix Détail (DZD)', key: 'retail_price' },
+            { header: 'Prix Réparateur (DZD)', key: 'repairer_price' },
             { header: 'Stock Min Alerte', key: 'min_stock_alert' },
             { header: 'Unité', key: 'unit' },
             { header: 'Colisage (Pcs/Carton)', key: 'box_size', format: (p) => (p.box_size ? String(p.box_size) : '—') },
@@ -303,9 +315,19 @@ router.get('/:id', authenticate, async (req, res) => {
 });
 router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res) => {
     try {
-        const { reference, name, brand, categoryId, description, purchasePrice, salePrice, facturePrice, minStockAlert, unit, boxSize, tva } = req.body;
+        const { reference, name, brand, categoryId, description, purchasePrice, salePrice, retailPrice, repairerPrice, facturePrice, minStockAlert, unit, boxSize, tva, } = req.body;
         if (!reference || !name || purchasePrice === undefined || salePrice === undefined) {
             return sendError(res, 'Reference, name, purchasePrice, and salePrice are required', 400);
+        }
+        const parsedPurchase = Number(purchasePrice);
+        const parsedSale = Number(salePrice);
+        const parsedRetail = (retailPrice === undefined || retailPrice === null || retailPrice === '') ? 0 : Number(retailPrice);
+        const parsedRepairer = (repairerPrice === undefined || repairerPrice === null || repairerPrice === '') ? 0 : Number(repairerPrice);
+        if (isNaN(parsedPurchase) || parsedPurchase < 0 ||
+            isNaN(parsedSale) || parsedSale < 0 ||
+            isNaN(parsedRetail) || parsedRetail < 0 ||
+            isNaN(parsedRepairer) || parsedRepairer < 0) {
+            return sendError(res, 'Prices must be valid non-negative numbers', 400);
         }
         const resolvedCategory = await resolveValidCategory(categoryId);
         if ('error' in resolvedCategory) {
@@ -323,8 +345,8 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res)
         const validTva = tva !== undefined ? Math.max(0, Number(tva) || 0) : 19.0;
         const validFacturePrice = facturePrice !== undefined && facturePrice !== null && facturePrice !== '' ? Number(facturePrice) : null;
         const insertRes = await query(`
-      INSERT INTO products (reference, name, brand, category_id, description, purchase_price, sale_price, facture_price, min_stock_alert, unit, box_size, tva, active)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, TRUE)
+      INSERT INTO products (reference, name, brand, category_id, description, purchase_price, sale_price, retail_price, repairer_price, facture_price, min_stock_alert, unit, box_size, tva, active)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, TRUE)
       RETURNING *
     `, [
             reference,
@@ -332,8 +354,10 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res)
             validBrand,
             resolvedCategory.categoryId,
             description || '',
-            Number(purchasePrice),
-            Number(salePrice),
+            parsedPurchase,
+            parsedSale,
+            parsedRetail,
+            parsedRepairer,
             validFacturePrice,
             validMinStockAlert,
             unit || 'PIECE',
@@ -341,7 +365,7 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res)
             validTva,
         ]);
         const p = insertRes.rows[0];
-        await logAudit(req.user, 'PRODUCT_CREATED', 'PRODUCT', p.id, `Created product ${name} (${reference})`);
+        await logAudit(req.user, 'PRODUCT_CREATED', 'PRODUCT', p.id, `Created product ${name} (${reference}) — Gros: ${parsedSale} DZD, Détail: ${parsedRetail} DZD, Réparateur: ${parsedRepairer} DZD`);
         return sendSuccess(res, mapProductRow({ ...p, category_name: resolvedCategory.categoryName }), 'Product created successfully', 201);
     }
     catch (err) {
@@ -351,22 +375,34 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res)
 router.patch('/:id/price', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req, res) => {
     try {
         const id = Number(req.params.id);
-        const { purchasePrice, salePrice } = req.body;
+        const { purchasePrice, salePrice, retailPrice, repairerPrice } = req.body;
         const currentRes = await query('SELECT * FROM products WHERE id = $1', [id]);
         const current = currentRes.rows[0];
         if (!current) {
             return sendError(res, `Product not found with id ${id}`, 404);
         }
-        const updatedPurchase = purchasePrice !== undefined ? Number(purchasePrice) : current.purchase_price;
-        const updatedSale = salePrice !== undefined ? Number(salePrice) : current.sale_price;
+        const updatedPurchase = purchasePrice !== undefined ? Number(purchasePrice) : Number(current.purchase_price);
+        const updatedSale = salePrice !== undefined ? Number(salePrice) : Number(current.sale_price);
+        const updatedRetail = retailPrice !== undefined
+            ? (retailPrice === null || retailPrice === '' ? 0 : Number(retailPrice))
+            : Number(current.retail_price ?? 0);
+        const updatedRepairer = repairerPrice !== undefined
+            ? (repairerPrice === null || repairerPrice === '' ? 0 : Number(repairerPrice))
+            : Number(current.repairer_price ?? 0);
+        if (isNaN(updatedPurchase) || updatedPurchase < 0 ||
+            isNaN(updatedSale) || updatedSale < 0 ||
+            isNaN(updatedRetail) || updatedRetail < 0 ||
+            isNaN(updatedRepairer) || updatedRepairer < 0) {
+            return sendError(res, 'Prices must be valid non-negative numbers', 400);
+        }
         await query(`
       UPDATE products
-      SET purchase_price = $1, sale_price = $2, updated_at = NOW()
-      WHERE id = $3
-    `, [updatedPurchase, updatedSale, id]);
+      SET purchase_price = $1, sale_price = $2, retail_price = $3, repairer_price = $4, updated_at = NOW()
+      WHERE id = $5
+    `, [updatedPurchase, updatedSale, updatedRetail, updatedRepairer, id]);
         const refreshedRes = await query('SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = $1', [id]);
         const p = refreshedRes.rows[0];
-        await logAudit(req.user, 'PRODUCT_PRICE_UPDATED', 'PRODUCT', id, `Updated prices for ${current.name} (Purchase: ${updatedPurchase} DZD, Sale: ${updatedSale} DZD)`);
+        await logAudit(req.user, 'PRODUCT_PRICE_UPDATED', 'PRODUCT', id, `Updated prices for ${current.name} (Achat: ${updatedPurchase} DZD, Gros: ${updatedSale} DZD, Détail: ${updatedRetail} DZD, Réparateur: ${updatedRepairer} DZD)`);
         return sendSuccess(res, mapProductRow(p), 'Product prices updated successfully');
     }
     catch (err) {
@@ -376,7 +412,7 @@ router.patch('/:id/price', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUN
 router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req, res) => {
     try {
         const id = Number(req.params.id);
-        const { name, brand, categoryId, description, purchasePrice, salePrice, facturePrice, minStockAlert, unit, boxSize, tva, active } = req.body;
+        const { name, brand, categoryId, description, purchasePrice, salePrice, retailPrice, repairerPrice, facturePrice, minStockAlert, unit, boxSize, tva, active } = req.body;
         const currentRes = await query('SELECT * FROM products WHERE id = $1', [id]);
         const current = currentRes.rows[0];
         if (!current) {
@@ -393,8 +429,20 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
         const updatedName = name !== undefined ? name : current.name;
         const updatedBrand = brand !== undefined ? ((typeof brand === 'string' && brand.trim()) ? brand.trim() : current.brand) : current.brand;
         const updatedDesc = description !== undefined ? description : current.description;
-        const updatedPurchase = purchasePrice !== undefined ? Number(purchasePrice) : current.purchase_price;
-        const updatedSale = salePrice !== undefined ? Number(salePrice) : current.sale_price;
+        const updatedPurchase = purchasePrice !== undefined ? Number(purchasePrice) : Number(current.purchase_price);
+        const updatedSale = salePrice !== undefined ? Number(salePrice) : Number(current.sale_price);
+        const updatedRetail = retailPrice !== undefined
+            ? (retailPrice === null || retailPrice === '' ? 0 : Number(retailPrice))
+            : Number(current.retail_price ?? 0);
+        const updatedRepairer = repairerPrice !== undefined
+            ? (repairerPrice === null || repairerPrice === '' ? 0 : Number(repairerPrice))
+            : Number(current.repairer_price ?? 0);
+        if (isNaN(updatedPurchase) || updatedPurchase < 0 ||
+            isNaN(updatedSale) || updatedSale < 0 ||
+            isNaN(updatedRetail) || updatedRetail < 0 ||
+            isNaN(updatedRepairer) || updatedRepairer < 0) {
+            return sendError(res, 'Prices must be valid non-negative numbers', 400);
+        }
         const updatedAlert = minStockAlert !== undefined ? Math.max(0, parseInt(minStockAlert, 10) || 0) : current.min_stock_alert;
         const updatedUnit = unit !== undefined ? unit : current.unit;
         const updatedBoxSize = boxSize !== undefined ? Math.max(0, Number(boxSize) || 0) : current.box_size;
@@ -404,12 +452,13 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
         await query(`
       UPDATE products
       SET name = $1, brand = $2, category_id = $3, description = $4, purchase_price = $5, sale_price = $6,
-          min_stock_alert = $7, unit = $8, box_size = $9, tva = $10, active = $11, facture_price = $12, updated_at = NOW()
-      WHERE id = $13
-    `, [updatedName, updatedBrand, updatedCategoryId, updatedDesc, updatedPurchase, updatedSale, updatedAlert, updatedUnit, updatedBoxSize, updatedTva, updatedActive, updatedFacturePrice, id]);
+          retail_price = $7, repairer_price = $8,
+          min_stock_alert = $9, unit = $10, box_size = $11, tva = $12, active = $13, facture_price = $14, updated_at = NOW()
+      WHERE id = $15
+    `, [updatedName, updatedBrand, updatedCategoryId, updatedDesc, updatedPurchase, updatedSale, updatedRetail, updatedRepairer, updatedAlert, updatedUnit, updatedBoxSize, updatedTva, updatedActive, updatedFacturePrice, id]);
         const refreshedRes = await query('SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = $1', [id]);
         const p = refreshedRes.rows[0];
-        await logAudit(req.user, 'PRODUCT_UPDATED', 'PRODUCT', id, `Updated product ${updatedName} (Purchase: ${updatedPurchase} DZD, Sale: ${updatedSale} DZD)`);
+        await logAudit(req.user, 'PRODUCT_UPDATED', 'PRODUCT', id, `Updated product ${updatedName} (Achat: ${updatedPurchase} DZD, Gros: ${updatedSale} DZD, Détail: ${updatedRetail} DZD, Réparateur: ${updatedRepairer} DZD)`);
         return sendSuccess(res, mapProductRow(p), 'Product updated successfully');
     }
     catch (err) {
@@ -459,6 +508,22 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
                 if (!isNaN(parsed) && parsed >= 0)
                     salePrice = Number(parsed.toFixed(2));
             }
+            let retailPrice = 0.0;
+            if (item.retailPrice !== undefined && item.retailPrice !== null && item.retailPrice !== '') {
+                const parsed = typeof item.retailPrice === 'number'
+                    ? item.retailPrice
+                    : parseFloat(String(item.retailPrice).replace(',', '.'));
+                if (!isNaN(parsed) && parsed >= 0)
+                    retailPrice = Number(parsed.toFixed(2));
+            }
+            let repairerPrice = 0.0;
+            if (item.repairerPrice !== undefined && item.repairerPrice !== null && item.repairerPrice !== '') {
+                const parsed = typeof item.repairerPrice === 'number'
+                    ? item.repairerPrice
+                    : parseFloat(String(item.repairerPrice).replace(',', '.'));
+                if (!isNaN(parsed) && parsed >= 0)
+                    repairerPrice = Number(parsed.toFixed(2));
+            }
             let tva = 19.0;
             if (item.tva !== undefined && item.tva !== null && item.tva !== '') {
                 const parsed = typeof item.tva === 'number'
@@ -489,6 +554,8 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
                 brand,
                 purchasePrice,
                 salePrice,
+                retailPrice,
+                repairerPrice,
                 tva,
                 boxSize,
                 minStockAlert,
@@ -506,13 +573,15 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
             const descriptions = cleanItems.map(() => '');
             const purchases = cleanItems.map((i) => i.purchasePrice);
             const sales = cleanItems.map((i) => i.salePrice);
+            const retails = cleanItems.map((i) => i.retailPrice);
+            const repairers = cleanItems.map((i) => i.repairerPrice);
             const alerts = cleanItems.map((i) => i.minStockAlert);
             const units = cleanItems.map(() => 'PIECE');
             const boxSizes = cleanItems.map((i) => i.boxSize);
             const tvas = cleanItems.map((i) => i.tva);
             const actives = cleanItems.map(() => true);
             const insertProductsSql = `
-        INSERT INTO products (reference, name, brand, description, purchase_price, sale_price, min_stock_alert, unit, box_size, tva, active)
+        INSERT INTO products (reference, name, brand, description, purchase_price, sale_price, retail_price, repairer_price, min_stock_alert, unit, box_size, tva, active)
         SELECT * FROM UNNEST(
           $1::varchar[],
           $2::varchar[],
@@ -520,17 +589,19 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
           $4::text[],
           $5::numeric[],
           $6::numeric[],
-          $7::int[],
-          $8::varchar[],
+          $7::numeric[],
+          $8::numeric[],
           $9::int[],
-          $10::numeric[],
-          $11::boolean[]
+          $10::varchar[],
+          $11::int[],
+          $12::numeric[],
+          $13::boolean[]
         )
         ON CONFLICT (reference) DO NOTHING
         RETURNING id, reference
       `;
             const insertProductsRes = await client.query(insertProductsSql, [
-                refs, names, brands, descriptions, purchases, sales, alerts, units, boxSizes, tvas, actives
+                refs, names, brands, descriptions, purchases, sales, retails, repairers, alerts, units, boxSizes, tvas, actives
             ]);
             const newlyCreatedCount = insertProductsRes.rowCount || 0;
             const lookupSql = `

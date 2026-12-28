@@ -27,6 +27,8 @@ export interface Product {
   description: string;
   purchase_price: number;
   sale_price: number;
+  retail_price?: number;
+  repairer_price?: number;
   min_stock_alert: number;
   unit: string;
   box_size?: number;
@@ -46,6 +48,8 @@ export interface Stock {
   available_quantity?: number;
   purchase_price?: number;
   sale_price?: number;
+  retail_price?: number;
+  repairer_price?: number;
   total_valuation?: number;
   min_stock_alert?: number;
   updated_at: string;

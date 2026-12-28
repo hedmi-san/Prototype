@@ -41,6 +41,8 @@ export async function initSchema() {
       description TEXT,
       purchase_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
       sale_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
+      retail_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
+      repairer_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
       min_stock_alert INTEGER NOT NULL DEFAULT 1,
       unit VARCHAR(50) NOT NULL DEFAULT 'PIECE',
       box_size INTEGER NOT NULL DEFAULT 0,
@@ -477,6 +479,8 @@ export async function initSchema() {
     ALTER TABLE products ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL;
     ALTER TABLE products ALTER COLUMN min_stock_alert SET DEFAULT 1;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS facture_price NUMERIC(14, 2) DEFAULT NULL;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS retail_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS repairer_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0;
     ALTER TABLE clients ADD COLUMN IF NOT EXISTS rc VARCHAR(100);
     ALTER TABLE clients ADD COLUMN IF NOT EXISTS nif VARCHAR(100);
     ALTER TABLE clients ADD COLUMN IF NOT EXISTS art VARCHAR(100);
@@ -544,6 +548,8 @@ export async function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
     CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand);
     CREATE INDEX IF NOT EXISTS idx_products_sale_price ON products(sale_price);
+    CREATE INDEX IF NOT EXISTS idx_products_retail_price ON products(retail_price);
+    CREATE INDEX IF NOT EXISTS idx_products_repairer_price ON products(repairer_price);
     CREATE INDEX IF NOT EXISTS idx_products_purchase_price ON products(purchase_price);
     CREATE INDEX IF NOT EXISTS idx_products_search ON products(reference, name, brand);
     CREATE INDEX IF NOT EXISTS idx_factures_sale_id ON factures(sale_id);

@@ -5,7 +5,7 @@ import { useProductStore } from '../../stores/product.store';
 import { useClientStore } from '../../stores/client.store';
 import { saleService, inventoryService } from '../../services/operations.service';
 import { employeeService } from '../../services/admin-reports.service';
-import type { Product, Stock, Employee, Client } from '../../types';
+import type { Product, Stock, Employee, Client, SellingPriceTier } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/formatters';
 import AppButton from '../../components/common/AppButton.vue';
 import AppInput from '../../components/common/AppInput.vue';
@@ -52,6 +52,48 @@ interface LineItem {
   productId: number;
   quantity: number;
   unitPrice: number;
+  priceTier?: SellingPriceTier;
+}
+
+const selectedPriceTier = ref<SellingPriceTier>('gros');
+
+const priceTierOptions: { value: SellingPriceTier; label: string; arabic: string }[] = [
+  { value: 'gros', label: 'Gros', arabic: 'بالجملة' },
+  { value: 'detail', label: 'Détail', arabic: 'بالتجزئة' },
+  { value: 'reparateur', label: 'Réparateur', arabic: 'للمصلحين' },
+];
+
+function resolveTierPrice(prod: Product, tier: SellingPriceTier): { price: number; appliedTier: SellingPriceTier } {
+  if (tier === 'detail' && prod.retailPrice > 0) {
+    return { price: prod.retailPrice, appliedTier: 'detail' };
+  }
+  if (tier === 'reparateur' && prod.repairerPrice > 0) {
+    return { price: prod.repairerPrice, appliedTier: 'reparateur' };
+  }
+  return { price: prod.salePrice, appliedTier: 'gros' };
+}
+
+function applyGlobalPriceTier(tier: SellingPriceTier) {
+  selectedPriceTier.value = tier;
+  for (const item of lineItems.value) {
+    if (!item.productId) continue;
+    const prod = getProductById(item.productId);
+    if (prod) {
+      const resolved = resolveTierPrice(prod, tier);
+      item.unitPrice = resolved.price;
+      item.priceTier = resolved.appliedTier;
+    }
+  }
+}
+
+function applyLinePriceTier(item: LineItem, tier: SellingPriceTier) {
+  const prod = getProductById(item.productId);
+  if (!prod) return;
+  if (tier === 'detail' && !(prod.retailPrice > 0)) return;
+  if (tier === 'reparateur' && !(prod.repairerPrice > 0)) return;
+  const resolved = resolveTierPrice(prod, tier);
+  item.unitPrice = resolved.price;
+  item.priceTier = resolved.appliedTier;
 }
 
 let uidCounter = 0;
@@ -61,6 +103,7 @@ function createLineItem(initial?: Partial<LineItem>): LineItem {
     productId: 0,
     quantity: 1,
     unitPrice: 0,
+    priceTier: selectedPriceTier.value,
     ...initial,
   };
 }
@@ -93,7 +136,9 @@ onMounted(async () => {
   if (lineItems.value[0].productId === 0 && productStore.products.length > 0) {
     const firstProd = productStore.products[0];
     lineItems.value[0].productId = firstProd.id;
-    lineItems.value[0].unitPrice = firstProd.salePrice;
+    const resolved = resolveTierPrice(firstProd, selectedPriceTier.value);
+    lineItems.value[0].unitPrice = resolved.price;
+    lineItems.value[0].priceTier = resolved.appliedTier;
   }
 });
 
@@ -157,7 +202,9 @@ async function fetchEmployees() {
 function onProductSelect(item: LineItem) {
   const prod = getProductById(item.productId);
   if (prod) {
-    item.unitPrice = prod.salePrice;
+    const resolved = resolveTierPrice(prod, selectedPriceTier.value);
+    item.unitPrice = resolved.price;
+    item.priceTier = resolved.appliedTier;
   }
 }
 
@@ -319,7 +366,23 @@ async function handleSubmitSale() {
       <!-- Left Column: Items Builder -->
       <div class="pos-main card">
         <div class="card-header">
-          <h3>Lignes de Produits</h3>
+          <div class="card-header-left">
+            <h3>Lignes de Produits</h3>
+            <div class="price-tier-switcher" role="group" aria-label="Tarif de vente">
+              <span class="tier-switcher-label">Tarif :</span>
+              <button
+                v-for="opt in priceTierOptions"
+                :key="opt.value"
+                type="button"
+                class="tier-switch-btn"
+                :class="{ active: selectedPriceTier === opt.value }"
+                :title="`${opt.label} (${opt.arabic})`"
+                @click="applyGlobalPriceTier(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
           <button type="button" class="add-row-btn" @click="addLineItem">
             + Ajouter une Ligne de Produit
           </button>
@@ -349,6 +412,7 @@ async function handleSubmitSale() {
                     <AppProductCombobox
                       v-model="item.productId"
                       :stock-list="storeStock"
+                      :price-tier="selectedPriceTier"
                       placeholder="Taper nom ou réf (ex: DCD796)..."
                       required
                       @update:model-value="() => onProductSelect(item)"
@@ -360,15 +424,53 @@ async function handleSubmitSale() {
                     </span>
                   </td>
                   <td class="col-price">
-                    <input
-                      v-model.number="item.unitPrice"
-                      type="number"
-                      min="0"
-                      step="any"
-                      class="app-input price-input font-mono"
-                      placeholder="0.00"
-                      required
-                    />
+                    <div class="price-cell-stack">
+                      <input
+                        v-model.number="item.unitPrice"
+                        type="number"
+                        min="0"
+                        step="any"
+                        class="app-input price-input font-mono"
+                        placeholder="0.00"
+                        required
+                        @input="item.priceTier = undefined"
+                      />
+                      <div v-if="item.productId && getProductById(item.productId)" class="line-tier-pills">
+                        <button
+                          type="button"
+                          class="mini-tier-btn"
+                          :class="{ active: item.priceTier === 'gros' }"
+                          :title="`Prix Gros (بالجملة) : ${formatCurrency(getProductById(item.productId)!.salePrice)}`"
+                          @click="applyLinePriceTier(item, 'gros')"
+                        >
+                          G
+                        </button>
+                        <button
+                          type="button"
+                          class="mini-tier-btn"
+                          :class="{ active: item.priceTier === 'detail' }"
+                          :disabled="!(getProductById(item.productId)!.retailPrice > 0)"
+                          :title="getProductById(item.productId)!.retailPrice > 0
+                            ? `Prix Détail (بالتجزئة) : ${formatCurrency(getProductById(item.productId)!.retailPrice)}`
+                            : 'Prix Détail non défini'"
+                          @click="applyLinePriceTier(item, 'detail')"
+                        >
+                          D
+                        </button>
+                        <button
+                          type="button"
+                          class="mini-tier-btn"
+                          :class="{ active: item.priceTier === 'reparateur' }"
+                          :disabled="!(getProductById(item.productId)!.repairerPrice > 0)"
+                          :title="getProductById(item.productId)!.repairerPrice > 0
+                            ? `Prix Réparateur (للمصلحين) : ${formatCurrency(getProductById(item.productId)!.repairerPrice)}`
+                            : 'Prix Réparateur non défini'"
+                          @click="applyLinePriceTier(item, 'reparateur')"
+                        >
+                          R
+                        </button>
+                      </div>
+                    </div>
                   </td>
                   <td class="col-qty">
                     <input
@@ -684,8 +786,17 @@ async function handleSubmitSale() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
   flex-shrink: 0;
+}
+
+.card-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .card-header h3 {
@@ -693,6 +804,45 @@ async function handleSubmitSale() {
   font-size: 16px;
   font-weight: 600;
   color: var(--color-text-primary);
+}
+
+.price-tier-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.tier-switcher-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin-right: 2px;
+}
+
+.tier-switch-btn {
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.tier-switch-btn:hover {
+  color: var(--color-primary);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.tier-switch-btn.active {
+  background: var(--color-primary);
+  color: #ffffff;
 }
 
 .add-row-btn {
@@ -807,8 +957,51 @@ async function handleSubmitSale() {
 }
 
 .col-price {
-  width: 105px;
-  min-width: 90px;
+  width: 118px;
+  min-width: 104px;
+}
+
+.price-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.line-tier-pills {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+}
+
+.mini-tier-btn {
+  height: 18px;
+  min-width: 22px;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.mini-tier-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.mini-tier-btn.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+.mini-tier-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .col-qty {

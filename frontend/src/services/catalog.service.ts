@@ -76,7 +76,10 @@ export const productService = {
     const response = await api.put<ApiResponse<Product>>(`/products/${id}`, data);
     return response.data.data;
   },
-  async updatePrice(id: number, data: { purchasePrice?: number; salePrice?: number }): Promise<Product> {
+  async updatePrice(
+    id: number,
+    data: { purchasePrice?: number; salePrice?: number; retailPrice?: number; repairerPrice?: number }
+  ): Promise<Product> {
     const response = await api.patch<ApiResponse<Product>>(`/products/${id}/price`, data);
     return response.data.data;
   },

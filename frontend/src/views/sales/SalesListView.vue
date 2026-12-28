@@ -3,7 +3,7 @@ import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue';
 import { saleService, factureService } from '../../services/operations.service';
 import { productService } from '../../services/catalog.service';
 import { employeeService } from '../../services/admin-reports.service';
-import type { Sale, Product, Employee, Facture, SaleWithoutFacture, FactureSituation } from '../../types';
+import type { Sale, Product, Employee, Facture, SaleWithoutFacture, FactureSituation, SellingPriceTier } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
 import { formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
 import AppTable from '../../components/common/AppTable.vue';
@@ -44,6 +44,50 @@ interface EditSaleLineItem {
   productId: number;
   quantity: number;
   unitPrice: number;
+  priceTier?: SellingPriceTier;
+}
+
+const editPriceTier = ref<SellingPriceTier>('gros');
+const editPriceTierOptions: { value: SellingPriceTier; label: string; arabic: string }[] = [
+  { value: 'gros', label: 'Gros', arabic: 'بالجملة' },
+  { value: 'detail', label: 'Détail', arabic: 'بالتجزئة' },
+  { value: 'reparateur', label: 'Réparateur', arabic: 'للمصلحين' },
+];
+
+function getEditProduct(productId: number): Product | undefined {
+  return products.value.find((p) => p.id === productId);
+}
+
+function resolveEditTierPrice(prod: Product, tier: SellingPriceTier): { price: number; appliedTier: SellingPriceTier } {
+  if (tier === 'detail' && prod.retailPrice > 0) {
+    return { price: prod.retailPrice, appliedTier: 'detail' };
+  }
+  if (tier === 'reparateur' && prod.repairerPrice > 0) {
+    return { price: prod.repairerPrice, appliedTier: 'reparateur' };
+  }
+  return { price: prod.salePrice, appliedTier: 'gros' };
+}
+
+function applyEditGlobalPriceTier(tier: SellingPriceTier) {
+  editPriceTier.value = tier;
+  for (const item of editForm.value.items) {
+    const prod = getEditProduct(item.productId);
+    if (prod) {
+      const resolved = resolveEditTierPrice(prod, tier);
+      item.unitPrice = resolved.price;
+      item.priceTier = resolved.appliedTier;
+    }
+  }
+}
+
+function applyEditLinePriceTier(item: EditSaleLineItem, tier: SellingPriceTier) {
+  const prod = getEditProduct(item.productId);
+  if (!prod) return;
+  if (tier === 'detail' && !(prod.retailPrice > 0)) return;
+  if (tier === 'reparateur' && !(prod.repairerPrice > 0)) return;
+  const resolved = resolveEditTierPrice(prod, tier);
+  item.unitPrice = resolved.price;
+  item.priceTier = resolved.appliedTier;
 }
 
 let editUidCounter = 0;
@@ -269,6 +313,7 @@ async function viewInvoice(sale: Sale) {
 
 async function openEditModal(sale: Sale) {
   editingSale.value = sale;
+  editPriceTier.value = 'gros';
   await fetchEmployees(sale.employeeId);
   editForm.value = {
     employeeId: sale.employeeId || null,
@@ -289,20 +334,24 @@ async function openEditModal(sale: Sale) {
 }
 
 function onEditProductSelect(item: EditSaleLineItem) {
-  const prod = products.value.find((p) => p.id === item.productId);
+  const prod = getEditProduct(item.productId);
   if (prod) {
-    item.unitPrice = prod.salePrice;
+    const resolved = resolveEditTierPrice(prod, editPriceTier.value);
+    item.unitPrice = resolved.price;
+    item.priceTier = resolved.appliedTier;
   }
 }
 
 function addEditItem() {
   if (products.value.length > 0) {
     const defaultProd = products.value[0];
+    const resolved = resolveEditTierPrice(defaultProd, editPriceTier.value);
     editForm.value.items.push(
       createEditLineItem({
         productId: defaultProd.id,
         quantity: 1,
-        unitPrice: defaultProd.salePrice,
+        unitPrice: resolved.price,
+        priceTier: resolved.appliedTier,
       })
     );
   }
@@ -1033,7 +1082,7 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
     <AppModal
       v-model="showEditModal"
       :title="`Modifier la Vente : ${editingSale?.invoiceNumber || ''}`"
-      max-width="680px"
+      max-width="760px"
     >
       <div v-if="editError" class="modal-error mb-3">
         {{ editError }}
@@ -1076,7 +1125,23 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
 
         <div class="items-editor">
           <div class="editor-header">
-            <h4>Lignes de Facture</h4>
+            <div class="editor-header-left">
+              <h4>Lignes de Facture</h4>
+              <div class="edit-tier-switcher" role="group" aria-label="Tarif">
+                <span class="edit-tier-label">Tarif :</span>
+                <button
+                  v-for="opt in editPriceTierOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="edit-tier-btn"
+                  :class="{ active: editPriceTier === opt.value }"
+                  :title="`Appliquer ${opt.label} (${opt.arabic}) à toutes les lignes`"
+                  @click="applyEditGlobalPriceTier(opt.value)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </div>
             <button type="button" class="icon-action-btn" @click="addEditItem">
               + Ajouter un Article
             </button>
@@ -1093,18 +1158,56 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
                 [{{ p.reference }}] {{ p.name }}
               </option>
             </select>
-            <div class="edit-price-wrapper">
-              <input
-                v-model.number="item.unitPrice"
-                type="number"
-                min="0"
-                step="any"
-                class="app-input item-price-input font-mono"
-                placeholder="Prix"
-                title="Prix Unitaire (DA)"
-                required
-              />
-              <span class="unit-tag">DA</span>
+            <div class="edit-price-stack">
+              <div class="edit-price-wrapper">
+                <input
+                  v-model.number="item.unitPrice"
+                  type="number"
+                  min="0"
+                  step="any"
+                  class="app-input item-price-input font-mono"
+                  placeholder="Prix"
+                  title="Prix Unitaire (DA)"
+                  required
+                  @input="item.priceTier = undefined"
+                />
+                <span class="unit-tag">DA</span>
+              </div>
+              <div v-if="getEditProduct(item.productId)" class="edit-line-tiers">
+                <button
+                  type="button"
+                  class="edit-mini-tier-btn"
+                  :class="{ active: item.priceTier === 'gros' }"
+                  :title="`Prix Gros (بالجملة) : ${formatCurrency(getEditProduct(item.productId)!.salePrice)}`"
+                  @click="applyEditLinePriceTier(item, 'gros')"
+                >
+                  G
+                </button>
+                <button
+                  type="button"
+                  class="edit-mini-tier-btn"
+                  :class="{ active: item.priceTier === 'detail' }"
+                  :disabled="!(getEditProduct(item.productId)!.retailPrice > 0)"
+                  :title="getEditProduct(item.productId)!.retailPrice > 0
+                    ? `Prix Détail (بالتجزئة) : ${formatCurrency(getEditProduct(item.productId)!.retailPrice)}`
+                    : 'Prix Détail non défini'"
+                  @click="applyEditLinePriceTier(item, 'detail')"
+                >
+                  D
+                </button>
+                <button
+                  type="button"
+                  class="edit-mini-tier-btn"
+                  :class="{ active: item.priceTier === 'reparateur' }"
+                  :disabled="!(getEditProduct(item.productId)!.repairerPrice > 0)"
+                  :title="getEditProduct(item.productId)!.repairerPrice > 0
+                    ? `Prix Réparateur (للمصلحين) : ${formatCurrency(getEditProduct(item.productId)!.repairerPrice)}`
+                    : 'Prix Réparateur non défini'"
+                  @click="applyEditLinePriceTier(item, 'reparateur')"
+                >
+                  R
+                </button>
+              </div>
             </div>
             <input
               v-model.number="item.quantity"
@@ -1616,16 +1719,106 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.editor-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.edit-tier-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.edit-tier-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin-right: 2px;
+}
+
+.edit-tier-btn {
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.edit-tier-btn:hover {
+  color: var(--color-primary);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.edit-tier-btn.active {
+  background: var(--color-primary);
+  color: #ffffff;
 }
 
 .item-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
 }
 
 .item-product-select {
   flex: 1;
+}
+
+.edit-price-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 130px;
+}
+
+.edit-line-tiers {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+}
+
+.edit-mini-tier-btn {
+  height: 18px;
+  min-width: 22px;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.edit-mini-tier-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.edit-mini-tier-btn.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+.edit-mini-tier-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .edit-price-wrapper {

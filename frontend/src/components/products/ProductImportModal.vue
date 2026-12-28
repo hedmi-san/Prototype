@@ -305,7 +305,9 @@ function closeModal() {
                     <th>Désignation</th>
                     <th>Stock</th>
                     <th>Pu Achat</th>
-                    <th>Prix Vente</th>
+                    <th>Prix Gros</th>
+                    <th>Prix Détail</th>
+                    <th>Prix Rép.</th>
                     <th>TVA</th>
                     <th>Colisage</th>
                   </tr>
@@ -317,6 +319,8 @@ function closeModal() {
                     <td class="text-right"><strong>{{ formatNumber(item.stock) }}</strong></td>
                     <td class="text-right">{{ formatCurrency(item.purchasePrice) }}</td>
                     <td class="text-right">{{ formatCurrency(item.salePrice) }}</td>
+                    <td class="text-right">{{ item.retailPrice > 0 ? formatCurrency(item.retailPrice) : '—' }}</td>
+                    <td class="text-right">{{ item.repairerPrice > 0 ? formatCurrency(item.repairerPrice) : '—' }}</td>
                     <td class="text-center">{{ item.tva }}%</td>
                     <td class="text-center">{{ item.boxSize || '—' }}</td>
                   </tr>

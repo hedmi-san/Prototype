@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
-import type { Product } from '../../types';
+import type { Product, SellingPriceTier } from '../../types';
 import { useCompanyStore } from '../../stores/company.store';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
 
@@ -9,13 +9,15 @@ interface Props {
   companyName?: string;
   subtitle?: string;
   documentTitle?: string;
+  priceMode?: SellingPriceTier | 'all';
   printDate?: Date | string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   companyName: '',
   subtitle: '',
-  documentTitle: 'LISTE DE VENTE & TARIFS (DEVIS)',
+  documentTitle: '',
+  priceMode: 'gros',
   printDate: () => new Date(),
 });
 
@@ -29,6 +31,36 @@ onMounted(() => {
 
 const effectiveCompanyName = computed(() => props.companyName || companyStore.legalName);
 const effectiveSubtitle = computed(() => props.subtitle || companyStore.profile.activity || '');
+
+const effectiveDocumentTitle = computed(() => {
+  if (props.documentTitle) return props.documentTitle;
+  switch (props.priceMode) {
+    case 'detail':
+      return 'LISTE DE VENTE & TARIFS — DÉTAIL (DEVIS)';
+    case 'reparateur':
+      return 'LISTE DE VENTE & TARIFS — RÉPARATEUR (DEVIS)';
+    case 'all':
+      return 'GRILLE TARIFAIRE COMPLÈTE (DEVIS)';
+    default:
+      return 'LISTE DE VENTE & TARIFS — GROS (DEVIS)';
+  }
+});
+
+const singlePriceHeader = computed(() => {
+  if (props.priceMode === 'detail') return 'Prix Détail';
+  if (props.priceMode === 'reparateur') return 'Prix Réparateur';
+  return 'Prix Gros';
+});
+
+function formatSingleTierPrice(p: Product): string {
+  if (props.priceMode === 'detail') {
+    return p.retailPrice > 0 ? formatCurrency(p.retailPrice) : '—';
+  }
+  if (props.priceMode === 'reparateur') {
+    return p.repairerPrice > 0 ? formatCurrency(p.repairerPrice) : '—';
+  }
+  return formatCurrency(p.salePrice);
+}
 
 const formattedPrintDate = computed(() => {
   return formatDateTime(props.printDate, false);
@@ -59,7 +91,7 @@ const formattedPrintDate = computed(() => {
 
     <!-- Document Title Badge -->
     <div class="doc-title-bar">
-      <h2 class="doc-title">{{ documentTitle }}</h2>
+      <h2 class="doc-title">{{ effectiveDocumentTitle }}</h2>
     </div>
 
     <!-- Products Table -->
@@ -71,7 +103,12 @@ const formattedPrintDate = computed(() => {
           <th class="col-name">Désignation Produit</th>
           <th class="col-brand">Marque</th>
           <th class="col-box">Colisage</th>
-          <th class="col-price">Prix Vente</th>
+          <template v-if="priceMode === 'all'">
+            <th class="col-price-multi">Prix Gros</th>
+            <th class="col-price-multi">Prix Détail</th>
+            <th class="col-price-multi">Prix Rép.</th>
+          </template>
+          <th v-else class="col-price">{{ singlePriceHeader }}</th>
         </tr>
       </thead>
       <tbody>
@@ -83,8 +120,19 @@ const formattedPrintDate = computed(() => {
           <td class="col-box text-center">
             {{ p.boxSize && p.boxSize > 0 ? `${p.boxSize} ${p.unit === 'PIECE' ? 'Pcs' : p.unit}/Ctn` : '—' }}
           </td>
-          <td class="col-price text-right font-bold font-mono">
-            {{ formatCurrency(p.salePrice) }}
+          <template v-if="priceMode === 'all'">
+            <td class="col-price-multi text-right font-bold font-mono">
+              {{ formatCurrency(p.salePrice) }}
+            </td>
+            <td class="col-price-multi text-right font-bold font-mono">
+              {{ p.retailPrice > 0 ? formatCurrency(p.retailPrice) : '—' }}
+            </td>
+            <td class="col-price-multi text-right font-bold font-mono">
+              {{ p.repairerPrice > 0 ? formatCurrency(p.repairerPrice) : '—' }}
+            </td>
+          </template>
+          <td v-else class="col-price text-right font-bold font-mono">
+            {{ formatSingleTierPrice(p) }}
           </td>
         </tr>
       </tbody>
@@ -236,6 +284,11 @@ const formattedPrintDate = computed(() => {
 
 .col-price {
   width: 120px;
+}
+
+.col-price-multi {
+  width: 88px;
+  white-space: nowrap;
 }
 
 /* Footer */

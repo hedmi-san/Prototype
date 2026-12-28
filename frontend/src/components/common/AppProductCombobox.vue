@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { useProductStore } from '../../stores/product.store';
-import type { Product, Stock } from '../../types';
+import type { Product, Stock, SellingPriceTier } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/formatters';
 
 interface Props {
   modelValue?: number | null;
   stockList?: Stock[];
+  priceTier?: SellingPriceTier;
   placeholder?: string;
   disabled?: boolean;
   required?: boolean;
@@ -16,6 +17,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   modelValue: null,
   stockList: () => [],
+  priceTier: 'gros',
   placeholder: 'Rechercher un produit (nom ou référence)...',
   disabled: false,
   required: false,
@@ -386,7 +388,28 @@ function handleClickOutside(event: MouseEvent) {
                 <span v-if="product.categoryName" class="product-category-pill">{{ product.categoryName }}</span>
               </div>
               <div class="item-meta">
-                <span class="item-price font-mono">{{ formatCurrency(product.salePrice) }}</span>
+                <div class="item-prices-group">
+                  <span
+                    :class="['item-price-tag font-mono', { 'is-active-tier': priceTier === 'gros' }]"
+                    title="Prix Gros (سعر البيع بالجملة)"
+                  >
+                    Gros: {{ formatCurrency(product.salePrice) }}
+                  </span>
+                  <span
+                    v-if="product.retailPrice > 0"
+                    :class="['item-price-tag font-mono', { 'is-active-tier': priceTier === 'detail' }]"
+                    title="Prix Détail (سعر البيع بالتجزئة)"
+                  >
+                    Dét: {{ formatCurrency(product.retailPrice) }}
+                  </span>
+                  <span
+                    v-if="product.repairerPrice > 0"
+                    :class="['item-price-tag font-mono', { 'is-active-tier': priceTier === 'reparateur' }]"
+                    title="Prix Réparateur (سعر بيع للمصلحين)"
+                  >
+                    Rép: {{ formatCurrency(product.repairerPrice) }}
+                  </span>
+                </div>
                 <span v-if="stockList.length" :class="['item-stock', getStockInfo(product.id).badgeClass]">
                   {{ getStockInfo(product.id).icon }} {{ getStockInfo(product.id).label }}
                 </span>
@@ -586,6 +609,30 @@ function handleClickOutside(event: MouseEvent) {
 .combobox-floating-dropdown .item-price {
   font-weight: 700;
   color: #0f172a;
+}
+
+.combobox-floating-dropdown .item-prices-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.combobox-floating-dropdown .item-price-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.combobox-floating-dropdown .item-price-tag.is-active-tier {
+  color: #1d4ed8;
+  background-color: #eff6ff;
+  border-color: #93c5fd;
+  font-weight: 700;
 }
 
 .combobox-floating-dropdown .item-stock {
