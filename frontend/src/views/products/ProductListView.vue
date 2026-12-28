@@ -975,24 +975,21 @@ async function handleSaveProduct() {
             <AppInput
               v-model="productForm.salePrice"
               type="number"
-              label="Prix Gros (بالجملة)"
+              label="Prix Gros"
               placeholder="0.00"
-              hint="سعر البيع بالجملة"
               required
             />
             <AppInput
               v-model="productForm.retailPrice"
               type="number"
-              label="Prix Détail (بالتجزئة)"
+              label="Prix Détail"
               placeholder="0.00"
-              hint="سعر البيع بالتجزئة"
             />
             <AppInput
               v-model="productForm.repairerPrice"
               type="number"
-              label="Prix Réparateur (للمصلحين)"
+              label="Prix Réparateur"
               placeholder="0.00"
-              hint="سعر بيع للمصلحين"
             />
           </div>
         </div>

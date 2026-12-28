@@ -391,21 +391,21 @@ function handleClickOutside(event: MouseEvent) {
                 <div class="item-prices-group">
                   <span
                     :class="['item-price-tag font-mono', { 'is-active-tier': priceTier === 'gros' }]"
-                    title="Prix Gros (سعر البيع بالجملة)"
+                    title="Prix Gros"
                   >
                     Gros: {{ formatCurrency(product.salePrice) }}
                   </span>
                   <span
                     v-if="product.retailPrice > 0"
                     :class="['item-price-tag font-mono', { 'is-active-tier': priceTier === 'detail' }]"
-                    title="Prix Détail (سعر البيع بالتجزئة)"
+                    title="Prix Détail"
                   >
                     Dét: {{ formatCurrency(product.retailPrice) }}
                   </span>
                   <span
                     v-if="product.repairerPrice > 0"
                     :class="['item-price-tag font-mono', { 'is-active-tier': priceTier === 'reparateur' }]"
-                    title="Prix Réparateur (سعر بيع للمصلحين)"
+                    title="Prix Réparateur"
                   >
                     Rép: {{ formatCurrency(product.repairerPrice) }}
                   </span>
