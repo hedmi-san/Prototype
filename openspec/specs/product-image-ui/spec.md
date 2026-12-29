@@ -28,3 +28,10 @@ The POS quick-entry search panel (`PosQuickEntryBar.vue`) SHALL keep search resu
 - **THEN** the uncropped zoom lightbox (`ImageLightboxModal`) opens for that product (`object-fit: contain`, dismissible via `Escape` or backdrop click) and the product is NOT added to the cart
 - **WHEN** the cashier presses `Enter` while a search row is highlighted
 - **THEN** the highlighted product is still added (or latched for quantity entry in `F2` mode) exactly as before
+
+### Requirement: POS Cart Row Photo Icon Action
+Each product row in the active POS ticket cart (`CreateSaleView.vue`) SHALL include a compact image icon button directly beside the row delete (`×`) button so the cashier can open the full uncropped photo lightbox without adding an inline thumbnail next to the product name.
+
+#### Scenario: Viewing a cart item's photo via the row action icon
+- **WHEN** a cart row's product has an attached photo and the cashier clicks the image icon beside the delete button
+- **THEN** `ImageLightboxModal` opens showing the full uncropped photo without affecting the cart line; when a product has no photo, the icon remains subtly disabled in place to keep row actions aligned

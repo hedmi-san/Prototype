@@ -678,14 +678,29 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
                 </td>
 
                 <td class="c-act">
-                  <button
-                    type="button"
-                    class="row-del-btn"
-                    title="Supprimer cette ligne"
-                    @click="posStore.removeItem(item._uid)"
-                  >
-                    &times;
-                  </button>
+                  <div class="row-act-group">
+                    <button
+                      type="button"
+                      class="row-photo-btn"
+                      :disabled="!getProductById(item.productId)?.hasImage"
+                      :title="getProductById(item.productId)?.hasImage ? 'Voir la photo du produit' : 'Aucune photo disponible'"
+                      @click="() => { const p = getProductById(item.productId); if (p && p.hasImage) lightboxProduct = p; }"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                        <circle cx="8.5" cy="8.5" r="1.5" />
+                        <polyline points="21 15 16 10 5 21" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="row-del-btn"
+                      title="Supprimer cette ligne"
+                      @click="posStore.removeItem(item._uid)"
+                    >
+                      &times;
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -1325,11 +1340,48 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
 }
 
 .c-act {
-  width: 34px;
-  text-align: center;
+  width: 62px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.row-act-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.row-photo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  padding: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.row-photo-btn:hover:not(:disabled) {
+  background-color: var(--color-surface);
+  color: var(--color-info);
+}
+
+.row-photo-btn:disabled {
+  color: var(--color-text-tertiary);
+  opacity: 0.45;
+  cursor: default;
 }
 
 .row-del-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 24px;
   height: 24px;
   border-radius: 6px;
@@ -1339,6 +1391,7 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
+  padding: 0;
 }
 
 .row-del-btn:hover {
