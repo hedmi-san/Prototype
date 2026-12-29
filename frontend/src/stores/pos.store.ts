@@ -2,7 +2,6 @@ import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
 import type { Client, Product, SellingPriceTier } from '../types';
 
-export type PosPrintFormat = '80mm' | 'A5' | 'A4' | 'auto';
 export type PosPaymentCondition = 'FULL_CASH' | 'CREDIT' | 'PARTIAL_DOWNPAYMENT';
 
 export interface PosLineItem {
@@ -19,7 +18,6 @@ export interface PosTicket {
   createdAt: string;
   priceTier: SellingPriceTier;
   lineItems: PosLineItem[];
-  employeeId: number | null;
   clientId: number | null;
   customerName: string;
   customerPhone: string;
@@ -39,7 +37,6 @@ interface PersistedPosState {
   nextTicketNumber: number;
   askQtyOnAdd: boolean;
   showMargin: boolean;
-  printFormat: PosPrintFormat;
   defaultPriceTier: SellingPriceTier;
 }
 
@@ -90,7 +87,6 @@ function buildBlankTicket(
     createdAt: new Date().toISOString(),
     priceTier,
     lineItems: [],
-    employeeId: null,
     clientId: defaultClientId,
     customerName: '',
     customerPhone: '',
@@ -110,7 +106,6 @@ export const usePosStore = defineStore('pos', () => {
   const nextTicketNumber = ref<number>(1);
   const askQtyOnAdd = ref<boolean>(true);
   const showMargin = ref<boolean>(true);
-  const printFormat = ref<PosPrintFormat>('A4');
   const defaultPriceTier = ref<SellingPriceTier>('gros');
   const initialized = ref<boolean>(false);
 
@@ -134,7 +129,6 @@ export const usePosStore = defineStore('pos', () => {
         nextTicketNumber: nextTicketNumber.value,
         askQtyOnAdd: askQtyOnAdd.value,
         showMargin: showMargin.value,
-        printFormat: printFormat.value,
         defaultPriceTier: defaultPriceTier.value,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -150,14 +144,10 @@ export const usePosStore = defineStore('pos', () => {
       const parsed = JSON.parse(raw) as Partial<PersistedPosState>;
       if (parsed.version !== 1 || !Array.isArray(parsed.tickets)) return false;
 
-      const validFormats: PosPrintFormat[] = ['80mm', 'A5', 'A4', 'auto'];
       const validTiers: SellingPriceTier[] = ['gros', 'detail', 'reparateur'];
 
       if (typeof parsed.askQtyOnAdd === 'boolean') askQtyOnAdd.value = parsed.askQtyOnAdd;
       if (typeof parsed.showMargin === 'boolean') showMargin.value = parsed.showMargin;
-      if (parsed.printFormat && validFormats.includes(parsed.printFormat)) {
-        printFormat.value = parsed.printFormat;
-      }
       if (parsed.defaultPriceTier && validTiers.includes(parsed.defaultPriceTier)) {
         defaultPriceTier.value = parsed.defaultPriceTier;
       }
@@ -180,7 +170,6 @@ export const usePosStore = defineStore('pos', () => {
                   priceTier: l.priceTier,
                 }))
             : [],
-          employeeId: t.employeeId !== undefined && t.employeeId !== null ? Number(t.employeeId) : null,
           clientId: t.clientId !== undefined && t.clientId !== null ? Number(t.clientId) : null,
           customerName: typeof t.customerName === 'string' ? t.customerName : '',
           customerPhone: typeof t.customerPhone === 'string' ? t.customerPhone : '',
@@ -392,11 +381,6 @@ export const usePosStore = defineStore('pos', () => {
     persistState();
   }
 
-  function setPrintFormat(format: PosPrintFormat) {
-    printFormat.value = format;
-    persistState();
-  }
-
   // Selectors & helpers
   function getTicketTotal(ticket: PosTicket): number {
     return ticket.lineItems.reduce(
@@ -458,13 +442,13 @@ export const usePosStore = defineStore('pos', () => {
       return null;
     }
     const num = Number(amountReceived);
-    if (isNaN(num)) return null;
+    if (isNaN(num) || num <= 0) return null;
     return num - cashDue;
   }
 
   // Deep watch for any direct v-model mutations on activeTicket fields
   watch(
-    [tickets, activeTicketId, nextTicketNumber, askQtyOnAdd, showMargin, printFormat, defaultPriceTier],
+    [tickets, activeTicketId, nextTicketNumber, askQtyOnAdd, showMargin, defaultPriceTier],
     () => {
       persistState();
     },
@@ -479,7 +463,6 @@ export const usePosStore = defineStore('pos', () => {
     nextTicketNumber,
     askQtyOnAdd,
     showMargin,
-    printFormat,
     defaultPriceTier,
     initialized,
     ensureInitialized,
@@ -496,7 +479,6 @@ export const usePosStore = defineStore('pos', () => {
     applyLinePriceTier,
     toggleAskQtyOnAdd,
     toggleShowMargin,
-    setPrintFormat,
     getTicketTotal,
     getTicketUnits,
     getTicketLabel,

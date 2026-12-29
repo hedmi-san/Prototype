@@ -3,6 +3,7 @@ import { ref, computed, watch, nextTick } from 'vue';
 import type { Product, Stock, SellingPriceTier } from '../../types';
 import { resolveTierPrice } from '../../stores/pos.store';
 import { formatCurrency, formatNumber } from '../../utils/formatters';
+import ProductThumbnail from '../common/ProductThumbnail.vue';
 
 interface Props {
   products: Product[];
@@ -19,6 +20,7 @@ const emit = defineEmits<{
   (e: 'add-product', payload: { product: Product; quantity: number }): void;
   (e: 'change-tier', tier: SellingPriceTier): void;
   (e: 'toggle-ask-qty'): void;
+  (e: 'zoom-product', product: Product): void;
 }>();
 
 const searchInputRef = ref<HTMLInputElement | null>(null);
@@ -89,6 +91,11 @@ const filteredProducts = computed<Product[]>(() => {
 
 const showResultsPanel = computed(() => {
   return searchQuery.value.trim().length > 0 && !pendingProduct.value;
+});
+
+const highlightedProduct = computed<Product | null>(() => {
+  if (!filteredProducts.value.length) return null;
+  return filteredProducts.value[highlightedIndex.value] || filteredProducts.value[0] || null;
 });
 
 const activeBoxSize = computed<number>(() => {
@@ -341,56 +348,92 @@ defineExpose({
       </div>
     </div>
 
-    <!-- Live Search Results Table (appears while typing) -->
-    <div v-if="showResultsPanel" ref="resultsListRef" class="live-results-panel">
+    <!-- Live Search Results Table + Synced Large Preview (appears while typing) -->
+    <div v-if="showResultsPanel" class="live-results-panel">
       <div v-if="filteredProducts.length === 0" class="results-empty">
         Aucun produit trouvé pour « {{ searchQuery }} »
       </div>
-      <table v-else class="results-table">
-        <thead>
-          <tr>
-            <th class="r-col-name">Désignation</th>
-            <th class="r-col-ref">Référence</th>
-            <th class="r-col-stock">Stock</th>
-            <th class="r-col-price">Prix ({{ priceTier === 'detail' ? 'Détail' : priceTier === 'reparateur' ? 'Rép.' : 'Gros' }})</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="(prod, idx) in filteredProducts"
-            :key="prod.id"
-            :class="['result-row', { 'is-highlighted': idx === highlightedIndex }]"
-            @mouseenter="highlightedIndex = idx"
-            @mousedown.prevent="handlePickProduct(prod)"
-          >
-            <td class="r-col-name">
-              <span class="res-name">{{ prod.name }}</span>
-              <span v-if="prod.brand" class="res-brand">({{ prod.brand }})</span>
-              <span v-if="prod.boxSize && prod.boxSize > 0" class="res-box-pill">{{ prod.boxSize }}/colis</span>
-              <span v-if="getCurrentTabQuantity(prod.id) > 0" class="res-incart-pill">
-                Dans ce ticket: {{ getCurrentTabQuantity(prod.id) }}
-              </span>
-            </td>
-            <td class="r-col-ref font-mono">{{ prod.reference }}</td>
-            <td class="r-col-stock font-mono">
-              <span
-                :class="[
-                  'stock-pill',
-                  getStockQty(prod.id) <= 0 ? 'is-deficit' : getStockQty(prod.id) <= (prod.minStockAlert ?? 1) ? 'is-low' : 'is-ok',
-                ]"
+      <div v-else class="live-results-split">
+        <div ref="resultsListRef" class="live-results-table-wrap">
+          <table class="results-table">
+            <thead>
+              <tr>
+                <th class="r-col-thumb"></th>
+                <th class="r-col-name">Désignation</th>
+                <th class="r-col-ref">Référence</th>
+                <th class="r-col-stock">Stock</th>
+                <th class="r-col-price">Prix ({{ priceTier === 'detail' ? 'Détail' : priceTier === 'reparateur' ? 'Rép.' : 'Gros' }})</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="(prod, idx) in filteredProducts"
+                :key="prod.id"
+                :class="['result-row', { 'is-highlighted': idx === highlightedIndex }]"
+                @mouseenter="highlightedIndex = idx"
+                @mousedown.prevent="handlePickProduct(prod)"
               >
-                {{ formatNumber(getStockQty(prod.id)) }} u.
-              </span>
-              <span v-if="getOtherTabsQuantity(prod.id) > 0" class="other-tabs-hint" title="Quantité déjà dans d'autres tickets ouverts">
-                ({{ getOtherTabsQuantity(prod.id) }} autres)
-              </span>
-            </td>
-            <td class="r-col-price font-mono font-bold">
-              {{ formatCurrency(getTierDisplayPrice(prod)) }}
-            </td>
-          </tr>
-        </tbody>
-      </table>
+                <td class="r-col-thumb" @mousedown.stop.prevent @click.stop.prevent>
+                  <ProductThumbnail
+                    :product-id="prod.id"
+                    :has-image="prod.hasImage"
+                    :image-updated-at="prod.imageUpdatedAt"
+                    :alt="prod.name"
+                    :size="36"
+                    clickable
+                    eager
+                    @zoom="emit('zoom-product', prod)"
+                  />
+                </td>
+                <td class="r-col-name">
+                  <span class="res-name">{{ prod.name }}</span>
+                  <span v-if="prod.brand" class="res-brand">({{ prod.brand }})</span>
+                  <span v-if="prod.boxSize && prod.boxSize > 0" class="res-box-pill">{{ prod.boxSize }}/colis</span>
+                  <span v-if="getCurrentTabQuantity(prod.id) > 0" class="res-incart-pill">
+                    Dans ce ticket: {{ getCurrentTabQuantity(prod.id) }}
+                  </span>
+                </td>
+                <td class="r-col-ref font-mono">{{ prod.reference }}</td>
+                <td class="r-col-stock font-mono">
+                  <span
+                    :class="[
+                      'stock-pill',
+                      getStockQty(prod.id) <= 0 ? 'is-deficit' : getStockQty(prod.id) <= (prod.minStockAlert ?? 1) ? 'is-low' : 'is-ok',
+                    ]"
+                  >
+                    {{ formatNumber(getStockQty(prod.id)) }} u.
+                  </span>
+                  <span v-if="getOtherTabsQuantity(prod.id) > 0" class="other-tabs-hint" title="Quantité déjà dans d'autres tickets ouverts">
+                    ({{ getOtherTabsQuantity(prod.id) }} autres)
+                  </span>
+                </td>
+                <td class="r-col-price font-mono font-bold">
+                  {{ formatCurrency(getTierDisplayPrice(prod)) }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Large Preview Panel (synced to both mouse hover and ↑/↓ arrow highlight) -->
+        <aside v-if="highlightedProduct" class="live-preview-pane" @mousedown.stop.prevent>
+          <ProductThumbnail
+            :product-id="highlightedProduct.id"
+            :has-image="highlightedProduct.hasImage"
+            :image-updated-at="highlightedProduct.imageUpdatedAt"
+            :alt="highlightedProduct.name"
+            :size="144"
+            clickable
+            eager
+            @zoom="emit('zoom-product', highlightedProduct)"
+          />
+          <div class="preview-caption">
+            <div class="preview-name" :title="highlightedProduct.name">{{ highlightedProduct.name }}</div>
+            <div class="preview-ref font-mono">{{ highlightedProduct.reference }}</div>
+            <div v-if="!highlightedProduct.hasImage" class="preview-no-photo">Aucune photo</div>
+          </div>
+        </aside>
+      </div>
     </div>
   </div>
 </template>
@@ -676,12 +719,70 @@ defineExpose({
 }
 
 .live-results-panel {
-  max-height: 210px;
-  overflow-y: auto;
   border: 1.5px solid var(--color-primary);
   border-radius: var(--radius-sm);
   background-color: var(--color-bg);
   box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.live-results-split {
+  display: flex;
+  align-items: stretch;
+  max-height: 230px;
+}
+
+.live-results-table-wrap {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.live-preview-pane {
+  width: 172px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--color-border);
+  background-color: var(--color-bg-subtle);
+  padding: 10px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.preview-caption {
+  width: 100%;
+  text-align: center;
+  min-width: 0;
+}
+
+.preview-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-ref {
+  font-size: 10.5px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-no-photo {
+  font-size: 10px;
+  color: var(--color-text-tertiary);
+  margin-top: 2px;
+}
+
+.r-col-thumb {
+  width: 48px;
+  padding-right: 2px !important;
 }
 
 .results-empty {

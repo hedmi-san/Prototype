@@ -114,4 +114,23 @@ export const productService = {
     });
     return response.data.data;
   },
+  async uploadProductImage(
+    id: number,
+    blob: Blob
+  ): Promise<{ productId: number; hasImage: boolean; imageUpdatedAt: string | null; mimeType: string; sizeBytes: number }> {
+    const response = await api.put<
+      ApiResponse<{ productId: number; hasImage: boolean; imageUpdatedAt: string | null; mimeType: string; sizeBytes: number }>
+    >(`/products/${id}/image`, blob, {
+      headers: {
+        'Content-Type': blob.type || 'application/octet-stream',
+      },
+    });
+    return response.data.data;
+  },
+  async deleteProductImage(id: number): Promise<{ productId: number; hasImage: boolean; imageUpdatedAt: null }> {
+    const response = await api.delete<ApiResponse<{ productId: number; hasImage: boolean; imageUpdatedAt: null }>>(
+      `/products/${id}/image`
+    );
+    return response.data.data;
+  },
 };

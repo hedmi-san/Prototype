@@ -31,11 +31,20 @@ export const useProductStore = defineStore('product', () => {
     return products.value.find((p) => p.id === id);
   }
 
+  function updateProductImageMeta(id: number, hasImage: boolean, imageUpdatedAt: string | null) {
+    const target = products.value.find((p) => p.id === id);
+    if (target) {
+      target.hasImage = hasImage;
+      target.imageUpdatedAt = imageUpdatedAt;
+    }
+  }
+
   return {
     products,
     loading,
     lastFetched,
     fetchProducts,
     getProductById,
+    updateProductImageMeta,
   };
 });

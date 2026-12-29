@@ -17,6 +17,10 @@ import ProductDocumentModal from '../../components/products/ProductDocumentModal
 import ProductImportModal from '../../components/products/ProductImportModal.vue';
 import CategoryManagerModal from '../../components/products/CategoryManagerModal.vue';
 import BulkCategoryModal from '../../components/products/BulkCategoryModal.vue';
+import ProductThumbnail from '../../components/common/ProductThumbnail.vue';
+import ImageLightboxModal from '../../components/common/ImageLightboxModal.vue';
+import { compressProductImage } from '../../utils/imageCompress';
+import { fetchProductImageUrl, invalidateProductImage } from '../../utils/productImageCache';
 
 const authStore = useAuthStore();
 const companyStore = useCompanyStore();
@@ -57,6 +61,124 @@ let lastRequestId = 0;
 // Product Create/Edit Modal State
 const showProductModal = ref(false);
 const editingProduct = ref<Product | null>(null);
+const lightboxProduct = ref<Product | null>(null);
+
+// Product Photo Upload State (inside Create/Edit Modal)
+const photoInputRef = ref<HTMLInputElement | null>(null);
+const pendingImageBlob = ref<Blob | null>(null);
+const pendingImagePreviewUrl = ref<string | null>(null);
+const pendingImageInfo = ref<string>('');
+const existingImagePreviewUrl = ref<string | null>(null);
+const markedImageDelete = ref<boolean>(false);
+const imageCompressing = ref<boolean>(false);
+const imageError = ref<string>('');
+const isDraggingPhoto = ref<boolean>(false);
+
+const activeModalPreviewUrl = computed(() => {
+  if (pendingImagePreviewUrl.value) return pendingImagePreviewUrl.value;
+  if (!markedImageDelete.value && existingImagePreviewUrl.value) return existingImagePreviewUrl.value;
+  return null;
+});
+
+function clearPendingPhotoState() {
+  if (pendingImagePreviewUrl.value) {
+    URL.revokeObjectURL(pendingImagePreviewUrl.value);
+    pendingImagePreviewUrl.value = null;
+  }
+  pendingImageBlob.value = null;
+  pendingImageInfo.value = '';
+  existingImagePreviewUrl.value = null;
+  markedImageDelete.value = false;
+  imageError.value = '';
+  isDraggingPhoto.value = false;
+  if (photoInputRef.value) {
+    photoInputRef.value.value = '';
+  }
+}
+
+async function processSelectedImageFile(file: Blob) {
+  imageError.value = '';
+  imageCompressing.value = true;
+  try {
+    const result = await compressProductImage(file);
+    if (pendingImagePreviewUrl.value) {
+      URL.revokeObjectURL(pendingImagePreviewUrl.value);
+    }
+    pendingImageBlob.value = result.blob;
+    pendingImagePreviewUrl.value = URL.createObjectURL(result.blob);
+    const kb = Math.max(1, Math.round(result.sizeBytes / 1024));
+    const fmtLabel = result.mimeType === 'image/webp' ? 'WebP' : 'JPEG';
+    pendingImageInfo.value = `${fmtLabel} · ${result.width}×${result.height} · ${kb} Ko`;
+    markedImageDelete.value = false;
+  } catch (err: any) {
+    imageError.value = err?.message || 'Impossible de traiter cette image.';
+  } finally {
+    imageCompressing.value = false;
+  }
+}
+
+function handlePhotoFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) {
+    void processSelectedImageFile(file);
+  }
+}
+
+function handlePhotoDrop(event: DragEvent) {
+  isDraggingPhoto.value = false;
+  const file = event.dataTransfer?.files?.[0];
+  if (file) {
+    void processSelectedImageFile(file);
+  }
+}
+
+function handleModalPaste(event: ClipboardEvent) {
+  if (!showProductModal.value) return;
+  const items = event.clipboardData?.items;
+  if (!items) return;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.type && item.type.startsWith('image/')) {
+      const blob = item.getAsFile();
+      if (blob) {
+        event.preventDefault();
+        void processSelectedImageFile(blob);
+        return;
+      }
+    }
+  }
+}
+
+function handleRemoveModalPhoto() {
+  if (pendingImagePreviewUrl.value) {
+    URL.revokeObjectURL(pendingImagePreviewUrl.value);
+    pendingImagePreviewUrl.value = null;
+  }
+  pendingImageBlob.value = null;
+  pendingImageInfo.value = '';
+  imageError.value = '';
+  if (photoInputRef.value) {
+    photoInputRef.value.value = '';
+  }
+  if (editingProduct.value?.hasImage) {
+    markedImageDelete.value = true;
+  }
+}
+
+watch(showProductModal, (isOpen) => {
+  if (isOpen) {
+    window.addEventListener('paste', handleModalPaste);
+  } else {
+    window.removeEventListener('paste', handleModalPaste);
+    clearPendingPhotoState();
+  }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('paste', handleModalPaste);
+  clearPendingPhotoState();
+});
 const productForm = ref({
   reference: '',
   name: '',
@@ -370,6 +492,7 @@ function handleSelectionAction(type: 'csv' | 'price_list' | 'catalog') {
 function openCreateModal() {
   editingProduct.value = null;
   saveError.value = '';
+  clearPendingPhotoState();
   productForm.value = {
     reference: '',
     name: '',
@@ -390,6 +513,7 @@ function openCreateModal() {
 function openEditModal(product: Product) {
   editingProduct.value = product;
   saveError.value = '';
+  clearPendingPhotoState();
   productForm.value = {
     reference: product.reference,
     name: product.name,
@@ -404,6 +528,13 @@ function openEditModal(product: Product) {
     boxSize: product.boxSize || 0,
     minStockAlert: product.minStockAlert !== undefined ? product.minStockAlert : 1,
   };
+  if (product.hasImage && product.imageUpdatedAt) {
+    void fetchProductImageUrl(product.id, product.imageUpdatedAt).then((url) => {
+      if (editingProduct.value?.id === product.id) {
+        existingImagePreviewUrl.value = url;
+      }
+    });
+  }
   showProductModal.value = true;
 }
 
@@ -429,11 +560,25 @@ async function handleSaveProduct() {
       boxSize: Math.max(0, Number(productForm.value.boxSize) || 0),
       minStockAlert: Math.max(0, Math.floor(Number(productForm.value.minStockAlert) || 0)),
     };
+    let savedProductId: number;
     if (editingProduct.value) {
       await productService.updateProduct(editingProduct.value.id, payload);
+      savedProductId = editingProduct.value.id;
     } else {
-      await productService.createProduct(payload);
+      const created = await productService.createProduct(payload);
+      savedProductId = created.id;
     }
+
+    if (pendingImageBlob.value) {
+      const imgMeta = await productService.uploadProductImage(savedProductId, pendingImageBlob.value);
+      invalidateProductImage(savedProductId);
+      productStore.updateProductImageMeta(savedProductId, imgMeta.hasImage, imgMeta.imageUpdatedAt);
+    } else if (editingProduct.value && markedImageDelete.value) {
+      await productService.deleteProductImage(savedProductId);
+      invalidateProductImage(savedProductId);
+      productStore.updateProductImageMeta(savedProductId, false, null);
+    }
+
     showProductModal.value = false;
     await Promise.all([
       fetchProducts(),
@@ -718,7 +863,7 @@ async function handleSaveProduct() {
     </div>
 
     <!-- Products Table -->
-    <AppTable :loading="loading" :empty="!products.length" empty-text="Aucun produit trouvé" :columns-count="11">
+    <AppTable :loading="loading" :empty="!products.length" empty-text="Aucun produit trouvé" :columns-count="12">
       <template #header>
         <th class="col-checkbox">
           <input
@@ -730,6 +875,7 @@ async function handleSaveProduct() {
             @change="toggleSelectAllCurrentPage"
           />
         </th>
+        <th class="col-photo">Photo</th>
         <th>
           <button class="th-sort-btn" @click="toggleSort('reference')">
             <span>Référence</span>
@@ -835,6 +981,17 @@ async function handleSaveProduct() {
               @change="toggleSelectProduct(product.id)"
             />
           </td>
+          <td class="col-photo">
+            <ProductThumbnail
+              :product-id="product.id"
+              :has-image="product.hasImage"
+              :image-updated-at="product.imageUpdatedAt"
+              :alt="product.name"
+              :size="40"
+              clickable
+              @zoom="lightboxProduct = product"
+            />
+          </td>
           <td class="font-mono font-bold">{{ product.reference }}</td>
           <td>
             <strong>{{ product.name }}</strong>
@@ -918,6 +1075,64 @@ async function handleSaveProduct() {
         {{ saveError }}
       </div>
       <form class="modal-form" @submit.prevent="handleSaveProduct">
+        <!-- Optional Product Photo Upload / Paste Dropzone -->
+        <div
+          class="product-photo-section"
+          :class="{ 'is-dragging': isDraggingPhoto }"
+          @dragover.prevent="isDraggingPhoto = true"
+          @dragleave.prevent="isDraggingPhoto = false"
+          @drop.prevent="handlePhotoDrop"
+        >
+          <input
+            ref="photoInputRef"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            class="hidden-file-input"
+            @change="handlePhotoFileChange"
+          />
+          <div class="photo-preview-box">
+            <img
+              v-if="activeModalPreviewUrl"
+              :src="activeModalPreviewUrl"
+              alt="Aperçu produit"
+              class="photo-preview-img"
+            />
+            <span v-else class="photo-preview-placeholder">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <polyline points="21 15 16 10 5 21" />
+              </svg>
+            </span>
+          </div>
+          <div class="photo-controls">
+            <div class="photo-controls-title">Photo du produit (optionnelle)</div>
+            <div class="photo-controls-hint">
+              Glisser-déposer, choisir un fichier ou coller avec <kbd>Ctrl+V</kbd> (max 600px, sans recadrage).
+            </div>
+            <div v-if="pendingImageInfo" class="photo-meta-badge font-mono">{{ pendingImageInfo }}</div>
+            <div v-if="imageError" class="photo-error-text">{{ imageError }}</div>
+            <div class="photo-btn-row">
+              <button
+                type="button"
+                class="photo-action-btn"
+                :disabled="imageCompressing"
+                @click="photoInputRef?.click()"
+              >
+                {{ imageCompressing ? 'Compression...' : (activeModalPreviewUrl ? 'Remplacer la photo' : 'Choisir une photo') }}
+              </button>
+              <button
+                v-if="activeModalPreviewUrl"
+                type="button"
+                class="photo-action-btn is-danger"
+                @click="handleRemoveModalPhoto"
+              >
+                Supprimer
+              </button>
+            </div>
+          </div>
+        </div>
+
         <AppInput
           v-model="productForm.reference"
           label="Référence Produit / SKU"
@@ -1043,6 +1258,12 @@ async function handleSaveProduct() {
       :product-ids="Array.from(selectedProductIds)"
       @success="onBulkCategorySuccess"
     />
+
+    <!-- Uncropped Product Photo Lightbox -->
+    <ImageLightboxModal
+      :product="lightboxProduct"
+      @close="lightboxProduct = null"
+    />
   </div>
 </template>
 
@@ -1051,6 +1272,126 @@ async function handleSaveProduct() {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.col-photo {
+  width: 56px;
+}
+
+.product-photo-section {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border: 1.5px dashed var(--color-border-dark);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg-subtle);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.product-photo-section.is-dragging {
+  border-color: var(--color-primary);
+  background-color: var(--color-info-bg);
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+.photo-preview-box {
+  width: 76px;
+  height: 76px;
+  min-width: 76px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  overflow: hidden;
+}
+
+.photo-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.photo-preview-placeholder {
+  color: var(--color-text-tertiary);
+  display: inline-flex;
+}
+
+.photo-controls {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.photo-controls-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.photo-controls-hint {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+}
+
+.photo-controls-hint kbd {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-dark);
+  background-color: #ffffff;
+  color: var(--color-text-primary);
+}
+
+.photo-meta-badge {
+  font-size: 11px;
+  color: var(--color-success);
+  font-weight: 600;
+}
+
+.photo-error-text {
+  font-size: 11.5px;
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.photo-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.photo-action-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-dark);
+  background-color: #ffffff;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.photo-action-btn:hover:not(:disabled) {
+  background-color: var(--color-surface);
+}
+
+.photo-action-btn.is-danger {
+  color: var(--color-danger);
+  border-color: var(--color-danger-border);
+  background-color: var(--color-danger-bg);
 }
 
 .page-header {

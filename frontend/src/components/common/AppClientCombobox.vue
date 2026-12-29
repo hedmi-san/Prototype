@@ -417,7 +417,6 @@ function handleClickOutside(event: MouseEvent) {
           >
             <div class="item-main">
               <div class="item-header">
-                <span v-if="client.isDefault" class="pinned-tag">⭐ Épinglé</span>
                 <span class="client-code-tag">{{ client.code }}</span>
                 <strong class="client-name">{{ client.name }}</strong>
                 <span v-if="client.isDefault" class="default-badge">Comptoir</span>

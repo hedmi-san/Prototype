@@ -47,6 +47,8 @@ export interface Product {
   boxSize?: number;
   tva?: number;
   active: boolean;
+  hasImage?: boolean;
+  imageUpdatedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

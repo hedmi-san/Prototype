@@ -1,10 +1,45 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { query, runTransaction } from '../db/database.js';
 import { sendSuccess, sendError } from '../common/response.js';
 import { generateCsv, sendCsv, CsvColumn } from '../common/csv.js';
 import { authenticate, requireRole, AuthRequest, logAudit } from '../middleware/auth.js';
 
 const router = Router();
+
+const MAX_PRODUCT_IMAGE_BYTES = 512 * 1024; // 512 KB
+const ALLOWED_IMAGE_MIMES = new Set(['image/webp', 'image/jpeg', 'image/png']);
+
+const rawImageUploadParser = express.raw({
+  type: ['image/webp', 'image/jpeg', 'image/png', 'application/octet-stream'],
+  limit: '1mb',
+});
+
+function detectImageMimeFromMagicBytes(buf: Buffer): 'image/webp' | 'image/jpeg' | 'image/png' | null {
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  return null;
+}
 
 function mapProductRow(p: any) {
   return {
@@ -25,6 +60,8 @@ function mapProductRow(p: any) {
     boxSize: Number(p.box_size || 0),
     tva: Number(p.tva !== undefined && p.tva !== null ? p.tva : 19),
     active: Boolean(p.active),
+    hasImage: Boolean(p.has_image),
+    imageUpdatedAt: p.image_updated_at ? new Date(p.image_updated_at).toISOString() : null,
     createdAt: p.created_at,
     updatedAt: p.updated_at,
   };
@@ -118,6 +155,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     }
 
     const fromJoinSql = 'FROM products p LEFT JOIN categories c ON p.category_id = c.id';
+    const imageJoinSql = `${fromJoinSql} LEFT JOIN product_images pi ON pi.product_id = p.id`;
     const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
 
     if (isAll) {
@@ -132,7 +170,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
       else if (sortBy === 'category') allOrderSql = `ORDER BY COALESCE(LOWER(c.name), '') ${sortOrder}, p.name ASC, p.id ASC`;
       else if (sortBy === 'createdAt') allOrderSql = `ORDER BY p.created_at ${sortOrder}, p.id ASC`;
 
-      const allSql = `SELECT p.*, c.name AS category_name ${fromJoinSql} ${whereSql} ${allOrderSql}`;
+      const allSql = `SELECT p.*, c.name AS category_name, (pi.product_id IS NOT NULL) AS has_image, pi.updated_at AS image_updated_at ${imageJoinSql} ${whereSql} ${allOrderSql}`;
       const result = await query(allSql, params);
       const products = result.rows.map(mapProductRow);
       return sendSuccess(res, products);
@@ -163,8 +201,10 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const offsetParamIdx = selectParams.length;
 
     const selectSql = `
-      SELECT p.*, c.name AS category_name
-      ${fromJoinSql}
+      SELECT p.*, c.name AS category_name,
+             (pi.product_id IS NOT NULL) AS has_image,
+             pi.updated_at AS image_updated_at
+      ${imageJoinSql}
       ${whereSql}
       ${orderSql}
       LIMIT $${limitParamIdx} OFFSET $${offsetParamIdx}
@@ -335,11 +375,180 @@ router.patch('/bulk-category', authenticate, requireRole('ADMIN', 'MANAGER'), as
   }
 });
 
+router.get('/:id/image', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendError(res, 'Invalid product id', 400);
+    }
+
+    const result = await query(
+      'SELECT mime_type, data, size_bytes, updated_at FROM product_images WHERE product_id = $1',
+      [id]
+    );
+    const row = result.rows[0];
+    if (!row || !row.data) {
+      return sendError(res, 'Product image not found', 404);
+    }
+
+    const updatedMs = new Date(row.updated_at).getTime();
+    const etag = `"pi-${id}-${updatedMs}"`;
+
+    if (req.headers['if-none-match'] === etag) {
+      res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+      res.setHeader('ETag', etag);
+      return res.status(304).end();
+    }
+
+    res.setHeader('Content-Type', row.mime_type);
+    res.setHeader('Content-Length', String(row.size_bytes ?? row.data.length));
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.setHeader('ETag', etag);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.status(200).send(row.data);
+  } catch (err: any) {
+    return sendError(res, err.message, 500);
+  }
+});
+
+router.put(
+  '/:id/image',
+  authenticate,
+  requireRole('ADMIN', 'MANAGER'),
+  (req, res, next) => {
+    rawImageUploadParser(req, res, (err: any) => {
+      if (err) {
+        if (err.type === 'entity.too.large' || err.status === 413) {
+          return sendError(res, 'L\'image dépasse la taille maximale autorisée (512 Ko).', 413);
+        }
+        return sendError(res, err.message || 'Payload d\'image invalide.', 400);
+      }
+      next();
+    });
+  },
+  async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return sendError(res, 'Invalid product id', 400);
+      }
+
+      const prodRes = await query('SELECT id, name, reference FROM products WHERE id = $1', [id]);
+      const product = prodRes.rows[0];
+      if (!product) {
+        return sendError(res, `Product not found with id ${id}`, 404);
+      }
+
+      const rawBody = req.body;
+      if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) {
+        return sendError(res, 'Aucune donnée d\'image reçue. Envoyez une image WebP, JPEG ou PNG.', 400);
+      }
+
+      if (rawBody.length > MAX_PRODUCT_IMAGE_BYTES) {
+        return sendError(res, 'L\'image dépasse la taille maximale autorisée (512 Ko).', 413);
+      }
+
+      const detectedMime = detectImageMimeFromMagicBytes(rawBody);
+      if (!detectedMime || !ALLOWED_IMAGE_MIMES.has(detectedMime)) {
+        return sendError(res, 'Format d\'image non supporté ou fichier corrompu. Formats autorisés : WebP, JPEG, PNG.', 400);
+      }
+
+      const headerContentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (
+        headerContentType &&
+        headerContentType !== 'application/octet-stream' &&
+        headerContentType !== detectedMime
+      ) {
+        return sendError(res, 'Le type MIME déclaré ne correspond pas au contenu réel de l\'image.', 400);
+      }
+
+      const upsertRes = await query(
+        `INSERT INTO product_images (product_id, mime_type, data, size_bytes, updated_at)
+         VALUES ($1, $2, $3, $4, NOW())
+         ON CONFLICT (product_id) DO UPDATE
+           SET mime_type = EXCLUDED.mime_type,
+               data = EXCLUDED.data,
+               size_bytes = EXCLUDED.size_bytes,
+               updated_at = NOW()
+         RETURNING updated_at`,
+        [id, detectedMime, rawBody, rawBody.length]
+      );
+
+      const imageUpdatedAt = new Date(upsertRes.rows[0].updated_at).toISOString();
+
+      await logAudit(
+        req.user,
+        'PRODUCT_IMAGE_UPDATED',
+        'PRODUCT',
+        id,
+        `Updated photo for product ${product.name} (${product.reference}) [${detectedMime}, ${rawBody.length} bytes]`
+      );
+
+      return sendSuccess(
+        res,
+        {
+          productId: id,
+          hasImage: true,
+          imageUpdatedAt,
+          mimeType: detectedMime,
+          sizeBytes: rawBody.length,
+        },
+        'Product image saved successfully'
+      );
+    } catch (err: any) {
+      return sendError(res, err.message, 500);
+    }
+  }
+);
+
+router.delete('/:id/image', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendError(res, 'Invalid product id', 400);
+    }
+
+    const prodRes = await query('SELECT id, name, reference FROM products WHERE id = $1', [id]);
+    const product = prodRes.rows[0];
+    if (!product) {
+      return sendError(res, `Product not found with id ${id}`, 404);
+    }
+
+    await query('DELETE FROM product_images WHERE product_id = $1', [id]);
+
+    await logAudit(
+      req.user,
+      'PRODUCT_IMAGE_DELETED',
+      'PRODUCT',
+      id,
+      `Deleted photo for product ${product.name} (${product.reference})`
+    );
+
+    return sendSuccess(
+      res,
+      {
+        productId: id,
+        hasImage: false,
+        imageUpdatedAt: null,
+      },
+      'Product image deleted successfully'
+    );
+  } catch (err: any) {
+    return sendError(res, err.message, 500);
+  }
+});
+
 router.get('/:id', authenticate, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
     const result = await query(
-      'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = $1',
+      `SELECT p.*, c.name AS category_name,
+              (pi.product_id IS NOT NULL) AS has_image,
+              pi.updated_at AS image_updated_at
+       FROM products p
+       LEFT JOIN categories c ON p.category_id = c.id
+       LEFT JOIN product_images pi ON pi.product_id = p.id
+       WHERE p.id = $1`,
       [id]
     );
     const p = result.rows[0];
@@ -484,7 +693,13 @@ router.patch('/:id/price', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUN
     `, [updatedPurchase, updatedSale, updatedRetail, updatedRepairer, id]);
 
     const refreshedRes = await query(
-      'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = $1',
+      `SELECT p.*, c.name AS category_name,
+              (pi.product_id IS NOT NULL) AS has_image,
+              pi.updated_at AS image_updated_at
+       FROM products p
+       LEFT JOIN categories c ON p.category_id = c.id
+       LEFT JOIN product_images pi ON pi.product_id = p.id
+       WHERE p.id = $1`,
       [id]
     );
     const p = refreshedRes.rows[0];
@@ -559,7 +774,13 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
     `, [updatedName, updatedBrand, updatedCategoryId, updatedDesc, updatedPurchase, updatedSale, updatedRetail, updatedRepairer, updatedAlert, updatedUnit, updatedBoxSize, updatedTva, updatedActive, updatedFacturePrice, id]);
 
     const refreshedRes = await query(
-      'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.id = $1',
+      `SELECT p.*, c.name AS category_name,
+              (pi.product_id IS NOT NULL) AS has_image,
+              pi.updated_at AS image_updated_at
+       FROM products p
+       LEFT JOIN categories c ON p.category_id = c.id
+       LEFT JOIN product_images pi ON pi.product_id = p.id
+       WHERE p.id = $1`,
       [id]
     );
     const p = refreshedRes.rows[0];

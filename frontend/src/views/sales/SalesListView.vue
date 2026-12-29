@@ -2,8 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue';
 import { saleService, factureService } from '../../services/operations.service';
 import { productService } from '../../services/catalog.service';
-import { employeeService } from '../../services/admin-reports.service';
-import type { Sale, Product, Employee, Facture, SaleWithoutFacture, FactureSituation, SellingPriceTier } from '../../types';
+import type { Sale, Product, Facture, SaleWithoutFacture, FactureSituation, SellingPriceTier } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
 import { formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
 import AppTable from '../../components/common/AppTable.vue';
@@ -19,7 +18,6 @@ import FactureDocument from '../../components/sales/FactureDocument.vue';
 
 const sales = ref<Sale[]>([]);
 const products = ref<Product[]>([]);
-const employees = ref<Employee[]>([]);
 const loading = ref(true);
 const searchQuery = ref('');
 const paymentStatusFilter = ref<'all' | 'PAID' | 'PARTIALLY_PAID' | 'UNPAID'>('all');
@@ -102,7 +100,6 @@ function createEditLineItem(initial?: Partial<EditSaleLineItem>): EditSaleLineIt
 }
 
 const editForm = ref({
-  employeeId: null as number | null,
   customerName: '',
   customerPhone: '',
   saleDate: '',
@@ -183,10 +180,7 @@ function handleSaleComboboxClickOutside(event: MouseEvent) {
 
 onMounted(async () => {
   document.addEventListener('click', handleSaleComboboxClickOutside);
-  await Promise.all([
-    fetchProducts(),
-    fetchEmployees(),
-  ]);
+  await fetchProducts();
 });
 
 onBeforeUnmount(() => {
@@ -265,29 +259,6 @@ async function fetchProducts() {
   }
 }
 
-async function fetchEmployees(preserveEmployeeId?: number | null) {
-  try {
-    const activeEmps = await employeeService.getEmployees({
-      status: 'ACTIVE',
-    });
-
-    if (preserveEmployeeId && !activeEmps.some((e) => e.id === preserveEmployeeId)) {
-      try {
-        const currentEmp = await employeeService.getEmployee(preserveEmployeeId);
-        if (currentEmp) {
-          employees.value = [currentEmp, ...activeEmps];
-          return;
-        }
-      } catch {
-        // ignore if not found
-      }
-    }
-    employees.value = activeEmps;
-  } catch (err) {
-    console.error('Failed to load employees', err);
-  }
-}
-
 function formatToDatetimeLocal(dateStr?: string): string {
   if (!dateStr) return '';
   const d = new Date(dateStr.replace(' ', 'T'));
@@ -314,9 +285,7 @@ async function viewInvoice(sale: Sale) {
 async function openEditModal(sale: Sale) {
   editingSale.value = sale;
   editPriceTier.value = 'gros';
-  await fetchEmployees(sale.employeeId);
   editForm.value = {
-    employeeId: sale.employeeId || null,
     customerName: sale.customerName || '',
     customerPhone: sale.customerPhone || '',
     saleDate: formatToDatetimeLocal(sale.saleDate || sale.createdAt),
@@ -377,7 +346,6 @@ async function handleSaveEdit() {
   editError.value = '';
   try {
     await saleService.updateSale(editingSale.value.id, {
-      employeeId: editForm.value.employeeId,
       customerName: editForm.value.customerName.trim() || undefined,
       customerPhone: editForm.value.customerPhone.trim() || undefined,
       saleDate: editForm.value.saleDate ? editForm.value.saleDate.replace('T', ' ') : undefined,
@@ -749,7 +717,7 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
           <input
             v-model="searchQuery"
             type="text"
-            placeholder="Rechercher par n° facture, nom client, agent de suivi..."
+            placeholder="Rechercher par n° facture, nom client, téléphone..."
             class="search-input"
             @input="onSearchInput"
           />
@@ -788,11 +756,10 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
       </div>
 
       <!-- Table -->
-      <AppTable :loading="loading" :empty="!sales.length" empty-text="Aucune vente enregistrée pour cette période" :columns-count="7">
+      <AppTable :loading="loading" :empty="!sales.length" empty-text="Aucune vente enregistrée pour cette période" :columns-count="6">
         <template #header>
           <th>N° Bon</th>
           <th>Client</th>
-          <th>Agent de suivi</th>
           <th>Montant Total</th>
           <th>Règlement</th>
           <th>Date de Vente</th>
@@ -816,10 +783,6 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
               <span v-if="sale.customerPhone && sale.customerPhone !== 'N/A'" class="text-caption text-muted" style="display: block;">
                 {{ sale.customerPhone }}
               </span>
-            </td>
-            <td>
-              <span v-if="sale.employeeName" class="agent-pill">{{ sale.employeeName }}</span>
-              <span v-else class="text-caption text-muted">Non spécifié</span>
             </td>
             <td class="font-mono font-bold">{{ formatCurrency(sale.totalAmount) }}</td>
             <td>
@@ -1107,15 +1070,6 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
           />
         </div>
         <div class="form-row">
-          <div class="app-input-group">
-            <label class="input-label">Agent de suivi (Conseiller)</label>
-            <select v-model.number="editForm.employeeId" class="app-select">
-              <option :value="null">-- Aucun / Non spécifié --</option>
-              <option v-for="emp in employees" :key="emp.id" :value="emp.id">
-                {{ emp.fullName }} ({{ emp.position }}) {{ emp.status && emp.status !== 'ACTIVE' ? `[${emp.status === 'ON_LEAVE' ? 'En congé' : emp.status === 'SUSPENDED' ? 'Suspendu' : 'Inactif'}]` : '' }}
-              </option>
-            </select>
-          </div>
           <AppInput
             v-model="editForm.customerPhone"
             label="Téléphone du Client"

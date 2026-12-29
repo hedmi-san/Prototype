@@ -3,14 +3,15 @@ import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
 import { useProductStore } from '../../stores/product.store';
 import { useClientStore } from '../../stores/client.store';
 import { useCompanyStore } from '../../stores/company.store';
-import { usePosStore, getLocalDefaultDateTime, type PosLineItem, type PosPrintFormat } from '../../stores/pos.store';
+import { usePosStore, getLocalDefaultDateTime, type PosLineItem } from '../../stores/pos.store';
 import { saleService, inventoryService } from '../../services/operations.service';
-import { employeeService } from '../../services/admin-reports.service';
-import type { Product, Stock, Employee, Client, SellingPriceTier } from '../../types';
+import type { Product, Stock, Client, SellingPriceTier } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/formatters';
 import { printPosSale } from '../../utils/posPrint';
 import AppClientCombobox from '../../components/common/AppClientCombobox.vue';
 import ConfirmDialog from '../../components/common/ConfirmDialog.vue';
+import ProductThumbnail from '../../components/common/ProductThumbnail.vue';
+import ImageLightboxModal from '../../components/common/ImageLightboxModal.vue';
 import PosTicketBar from '../../components/sales/PosTicketBar.vue';
 import PosQuickEntryBar from '../../components/sales/PosQuickEntryBar.vue';
 
@@ -24,7 +25,6 @@ const quickEntryRef = ref<InstanceType<typeof PosQuickEntryBar> | null>(null);
 const cartScrollRef = ref<HTMLElement | null>(null);
 
 const storeStock = ref<Stock[]>([]);
-const employees = ref<Employee[]>([]);
 const initialLoading = ref(true);
 const submitting = ref(false);
 const errorMessage = ref('');
@@ -35,8 +35,8 @@ let toastTimer: number | null = null;
 const flashedLineUid = ref<string | null>(null);
 let flashTimer: number | null = null;
 
-// Extra metadata collapsible toggle (keeps right dock compact & no-scroll at 1366x768)
-const showExtraDetails = ref(false);
+// Product photo lightbox zoom modal
+const lightboxProduct = ref<Product | null>(null);
 
 // Guarded close dialog for non-empty tickets
 const pendingCloseTicketId = ref<string | null>(null);
@@ -67,13 +67,6 @@ const stockMap = computed(() => {
   }
   return map;
 });
-
-const printFormatOptions: { value: PosPrintFormat; label: string }[] = [
-  { value: '80mm', label: '80mm' },
-  { value: 'A5', label: 'A5' },
-  { value: 'A4', label: 'A4' },
-  { value: 'auto', label: 'Auto' },
-];
 
 const selectedClient = computed<Client | null>(() => {
   const cid = activeTicket.value?.clientId;
@@ -145,20 +138,8 @@ const changeDue = computed<number | null>(() => {
   return posStore.computeChangeDue(activeTicket.value.amountReceived, calculatedCashPaidAmount.value);
 });
 
-const extraDetailsSummary = computed(() => {
-  if (!activeTicket.value) return '';
-  const parts: string[] = [];
-  if (activeTicket.value.employeeId) {
-    const emp = employees.value.find((e) => e.id === activeTicket.value!.employeeId);
-    if (emp) parts.push(emp.fullName);
-  }
-  if (activeTicket.value.customerName?.trim() && selectedClient.value?.isDefault) {
-    parts.push(activeTicket.value.customerName.trim());
-  }
-  if (activeTicket.value.saleDateTouched) {
-    parts.push('Date modifiée');
-  }
-  return parts.length > 0 ? parts.join(' · ') : 'Vendeur, Date, Nom/Tél';
+const isWalkInClient = computed(() => {
+  return !selectedClient.value || Boolean(selectedClient.value.isDefault);
 });
 
 function getProductById(id: number): Product | undefined {
@@ -220,14 +201,6 @@ async function fetchStoreStock(silent = false) {
   }
 }
 
-async function fetchEmployees() {
-  try {
-    employees.value = await employeeService.getEmployees({ status: 'ACTIVE' });
-  } catch (err) {
-    console.error('Failed to load employees', err);
-  }
-}
-
 function refreshDataSilently() {
   void fetchStoreStock(true);
   void clientStore.fetchClients({ limit: 500, activeOnly: true }).catch(() => {});
@@ -241,7 +214,6 @@ onMounted(async () => {
     clientStore.fetchClients({ limit: 500, activeOnly: true }),
     companyStore.loadedFull ? Promise.resolve() : companyStore.fetchCompanyProfile(),
     fetchStoreStock(false),
-    fetchEmployees(),
   ]);
 
   posStore.ensureInitialized(defaultClientId.value);
@@ -358,7 +330,7 @@ function handleAmountReceivedInput(event: Event) {
     activeTicket.value.amountReceived = null;
   } else {
     const parsed = Number(raw);
-    activeTicket.value.amountReceived = isNaN(parsed) ? null : parsed;
+    activeTicket.value.amountReceived = isNaN(parsed) || parsed <= 0 ? null : parsed;
   }
 }
 
@@ -402,7 +374,6 @@ async function handleSubmitSale(withPrint: boolean) {
   const ticketNum = tk.ticketNumber;
   const snapAmountReceived = tk.paymentMethod === 'CASH' ? tk.amountReceived : null;
   const snapChangeDue = changeDue.value;
-  const snapFormat = posStore.printFormat;
   const effectiveSaleDate = tk.saleDateTouched && tk.saleDate
     ? tk.saleDate.replace('T', ' ')
     : getLocalDefaultDateTime().replace('T', ' ');
@@ -410,7 +381,6 @@ async function handleSubmitSale(withPrint: boolean) {
   submitting.value = true;
   try {
     const createdSale = await saleService.createSale({
-      employeeId: tk.employeeId || undefined,
       clientId: tk.clientId || defaultClientId.value || undefined,
       customerName: tk.customerName.trim() || undefined,
       customerPhone: tk.customerPhone.trim() || undefined,
@@ -435,7 +405,6 @@ async function handleSubmitSale(withPrint: boolean) {
 
     if (withPrint) {
       printPosSale(createdSale, {
-        format: snapFormat,
         companyName: companyStore.legalName || 'Mon Entreprise',
         companyAddress: companyStore.profile.address?.trim() || '',
         companyPhone: companyStore.profile.phone?.trim() || '',
@@ -456,8 +425,8 @@ async function handleSubmitSale(withPrint: boolean) {
 }
 
 function handleGlobalKeyDown(event: KeyboardEvent) {
-  // Ignore shortcuts while confirm modal is open
-  if (showCloseConfirm.value) return;
+  // Ignore shortcuts while confirm modal or photo lightbox is open
+  if (showCloseConfirm.value || lightboxProduct.value) return;
 
   if (event.key === 'F2') {
     event.preventDefault();
@@ -553,6 +522,7 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
           @add-product="handleAddProduct"
           @change-tier="handleGlobalTierChange"
           @toggle-ask-qty="posStore.toggleAskQtyOnAdd()"
+          @zoom-product="(prod) => { lightboxProduct = prod; }"
         />
 
         <!-- Active Ticket Cart Table -->
@@ -604,14 +574,27 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
                 ]"
               >
                 <td class="c-prod">
-                  <div class="prod-main-line">
-                    <span class="prod-name">{{ getProductById(item.productId)?.name || `Produit #${item.productId}` }}</span>
-                  </div>
-                  <div class="prod-sub-line">
-                    <span class="prod-ref font-mono">{{ getProductById(item.productId)?.reference }}</span>
-                    <span v-if="getProductById(item.productId)?.brand" class="prod-brand">
-                      {{ getProductById(item.productId)?.brand }}
-                    </span>
+                  <div class="cart-prod-cell">
+                    <ProductThumbnail
+                      :product-id="item.productId"
+                      :has-image="getProductById(item.productId)?.hasImage"
+                      :image-updated-at="getProductById(item.productId)?.imageUpdatedAt"
+                      :alt="getProductById(item.productId)?.name || 'Produit'"
+                      :size="32"
+                      clickable
+                      @zoom="() => { const p = getProductById(item.productId); if (p) lightboxProduct = p; }"
+                    />
+                    <div class="cart-prod-text">
+                      <div class="prod-main-line">
+                        <span class="prod-name">{{ getProductById(item.productId)?.name || `Produit #${item.productId}` }}</span>
+                      </div>
+                      <div class="prod-sub-line">
+                        <span class="prod-ref font-mono">{{ getProductById(item.productId)?.reference }}</span>
+                        <span v-if="getProductById(item.productId)?.brand" class="prod-brand">
+                          {{ getProductById(item.productId)?.brand }}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </td>
 
@@ -816,58 +799,43 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
             </div>
           </div>
 
-          <!-- Collapsible Extra Metadata (Vendeur, Date, Nom sur facture, Tél) -->
-          <div class="extra-details-accordion">
-            <button
-              type="button"
-              class="accordion-trigger"
-              @click="showExtraDetails = !showExtraDetails"
-            >
-              <span class="acc-title">{{ extraDetailsSummary }}</span>
-              <span class="acc-chevron">{{ showExtraDetails ? '▲' : '▼' }}</span>
-            </button>
-
-            <div v-if="showExtraDetails" class="accordion-body">
+          <!-- Walk-in (Passager) Client Info: directly fillable without cramped dropdown -->
+          <div v-if="isWalkInClient" class="dock-section walkin-info-box">
+            <div class="compact-two-col">
               <div class="compact-field">
-                <label class="mini-field-label">Vendeur</label>
-                <select v-model.number="activeTicket.employeeId" class="compact-select">
-                  <option :value="null">-- Non spécifié --</option>
-                  <option v-for="emp in employees" :key="emp.id" :value="emp.id">
-                    {{ emp.fullName }}
-                  </option>
-                </select>
-              </div>
-              <div class="compact-field">
-                <label class="mini-field-label">Date vente</label>
+                <label class="mini-field-label" for="pos-walkin-name">Nom (optionnel)</label>
                 <input
-                  v-model="activeTicket.saleDate"
-                  type="datetime-local"
-                  step="1"
+                  id="pos-walkin-name"
+                  v-model="activeTicket.customerName"
+                  type="text"
                   class="compact-input"
-                  @input="handleSaleDateInput"
+                  placeholder="Nom du client..."
                 />
               </div>
-              <div class="compact-two-col">
-                <div class="compact-field">
-                  <label class="mini-field-label">Nom facture</label>
-                  <input
-                    v-model="activeTicket.customerName"
-                    type="text"
-                    class="compact-input"
-                    placeholder="Nom client"
-                  />
-                </div>
-                <div class="compact-field">
-                  <label class="mini-field-label">Téléphone</label>
-                  <input
-                    v-model="activeTicket.customerPhone"
-                    type="text"
-                    class="compact-input"
-                    placeholder="0555..."
-                  />
-                </div>
+              <div class="compact-field">
+                <label class="mini-field-label" for="pos-walkin-phone">Téléphone</label>
+                <input
+                  id="pos-walkin-phone"
+                  v-model="activeTicket.customerPhone"
+                  type="text"
+                  class="compact-input"
+                  placeholder="0555..."
+                />
               </div>
             </div>
+          </div>
+
+          <!-- Compact Sale Date Row -->
+          <div class="dock-section date-inline-section">
+            <label class="mini-field-label" for="pos-sale-date">Date</label>
+            <input
+              id="pos-sale-date"
+              v-model="activeTicket.saleDate"
+              type="datetime-local"
+              step="1"
+              class="compact-input date-compact-input"
+              @input="handleSaleDateInput"
+            />
           </div>
 
           <!-- Payment Conditions -->
@@ -946,7 +914,7 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
                   <label class="rendu-label" for="pos-cash-received">Reçu (DA)</label>
                   <input
                     id="pos-cash-received"
-                    :value="activeTicket.amountReceived ?? ''"
+                    :value="activeTicket.amountReceived && activeTicket.amountReceived > 0 ? activeTicket.amountReceived : ''"
                     type="number"
                     min="0"
                     step="any"
@@ -978,24 +946,8 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
           </div>
         </div>
 
-        <!-- Pinned Bottom: Paper Format Selector + Primary Confirm Actions -->
+        <!-- Pinned Bottom: Primary Confirm Actions (paper size chosen in print dialog) -->
         <div class="dock-footer-actions">
-          <div class="print-format-row">
-            <span class="format-label">Papier :</span>
-            <div class="format-pills" role="group" aria-label="Format d'impression">
-              <button
-                v-for="fmt in printFormatOptions"
-                :key="fmt.value"
-                type="button"
-                class="format-pill-btn"
-                :class="{ active: posStore.printFormat === fmt.value }"
-                @click="posStore.setPrintFormat(fmt.value)"
-              >
-                {{ fmt.label }}
-              </button>
-            </div>
-          </div>
-
           <div class="confirm-buttons-stack">
             <button
               type="button"
@@ -1041,6 +993,12 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
       cancel-text="Garder ouvert"
       variant="danger"
       @confirm="confirmClosePendingTicket"
+    />
+
+    <!-- Uncropped Product Photo Lightbox -->
+    <ImageLightboxModal
+      :product="lightboxProduct"
+      @close="lightboxProduct = null"
     />
   </div>
 </template>
@@ -1212,7 +1170,18 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
 }
 
 .c-prod {
-  min-width: 180px;
+  min-width: 210px;
+}
+
+.cart-prod-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cart-prod-text {
+  min-width: 0;
 }
 
 .prod-name {
@@ -1550,6 +1519,25 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  flex-shrink: 0;
+}
+
+.walkin-info-box {
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 7px 8px;
+}
+
+.date-inline-section {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.date-compact-input {
+  max-width: 215px;
 }
 
 .dock-label-row {

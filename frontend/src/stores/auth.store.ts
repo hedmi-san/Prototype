@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import type { User, RoleType, AuthResponse } from '../types';
 import { authService } from '../services/auth.service';
 import { useCompanyStore } from './company.store';
+import { clearProductImageCache } from '../utils/productImageCache';
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(localStorage.getItem('token'));
@@ -43,6 +44,7 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     localStorage.removeItem('selectedWarehouseId');
+    clearProductImageCache();
   }
 
   return {
