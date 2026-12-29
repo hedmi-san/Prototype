@@ -10,7 +10,6 @@ import { formatCurrency, formatNumber } from '../../utils/formatters';
 import { printPosSale } from '../../utils/posPrint';
 import AppClientCombobox from '../../components/common/AppClientCombobox.vue';
 import ConfirmDialog from '../../components/common/ConfirmDialog.vue';
-import ProductThumbnail from '../../components/common/ProductThumbnail.vue';
 import ImageLightboxModal from '../../components/common/ImageLightboxModal.vue';
 import PosTicketBar from '../../components/sales/PosTicketBar.vue';
 import PosQuickEntryBar from '../../components/sales/PosQuickEntryBar.vue';
@@ -574,27 +573,14 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
                 ]"
               >
                 <td class="c-prod">
-                  <div class="cart-prod-cell">
-                    <ProductThumbnail
-                      :product-id="item.productId"
-                      :has-image="getProductById(item.productId)?.hasImage"
-                      :image-updated-at="getProductById(item.productId)?.imageUpdatedAt"
-                      :alt="getProductById(item.productId)?.name || 'Produit'"
-                      :size="32"
-                      clickable
-                      @zoom="() => { const p = getProductById(item.productId); if (p) lightboxProduct = p; }"
-                    />
-                    <div class="cart-prod-text">
-                      <div class="prod-main-line">
-                        <span class="prod-name">{{ getProductById(item.productId)?.name || `Produit #${item.productId}` }}</span>
-                      </div>
-                      <div class="prod-sub-line">
-                        <span class="prod-ref font-mono">{{ getProductById(item.productId)?.reference }}</span>
-                        <span v-if="getProductById(item.productId)?.brand" class="prod-brand">
-                          {{ getProductById(item.productId)?.brand }}
-                        </span>
-                      </div>
-                    </div>
+                  <div class="prod-main-line">
+                    <span class="prod-name">{{ getProductById(item.productId)?.name || `Produit #${item.productId}` }}</span>
+                  </div>
+                  <div class="prod-sub-line">
+                    <span class="prod-ref font-mono">{{ getProductById(item.productId)?.reference }}</span>
+                    <span v-if="getProductById(item.productId)?.brand" class="prod-brand">
+                      {{ getProductById(item.productId)?.brand }}
+                    </span>
                   </div>
                 </td>
 
@@ -1170,18 +1156,7 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
 }
 
 .c-prod {
-  min-width: 210px;
-}
-
-.cart-prod-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.cart-prod-text {
-  min-width: 0;
+  min-width: 180px;
 }
 
 .prod-name {

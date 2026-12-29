@@ -17,8 +17,6 @@ import ProductDocumentModal from '../../components/products/ProductDocumentModal
 import ProductImportModal from '../../components/products/ProductImportModal.vue';
 import CategoryManagerModal from '../../components/products/CategoryManagerModal.vue';
 import BulkCategoryModal from '../../components/products/BulkCategoryModal.vue';
-import ProductThumbnail from '../../components/common/ProductThumbnail.vue';
-import ImageLightboxModal from '../../components/common/ImageLightboxModal.vue';
 import { compressProductImage } from '../../utils/imageCompress';
 import { fetchProductImageUrl, invalidateProductImage } from '../../utils/productImageCache';
 
@@ -61,7 +59,6 @@ let lastRequestId = 0;
 // Product Create/Edit Modal State
 const showProductModal = ref(false);
 const editingProduct = ref<Product | null>(null);
-const lightboxProduct = ref<Product | null>(null);
 
 // Product Photo Upload State (inside Create/Edit Modal)
 const photoInputRef = ref<HTMLInputElement | null>(null);
@@ -863,7 +860,7 @@ async function handleSaveProduct() {
     </div>
 
     <!-- Products Table -->
-    <AppTable :loading="loading" :empty="!products.length" empty-text="Aucun produit trouvé" :columns-count="12">
+    <AppTable :loading="loading" :empty="!products.length" empty-text="Aucun produit trouvé" :columns-count="11">
       <template #header>
         <th class="col-checkbox">
           <input
@@ -875,7 +872,6 @@ async function handleSaveProduct() {
             @change="toggleSelectAllCurrentPage"
           />
         </th>
-        <th class="col-photo">Photo</th>
         <th>
           <button class="th-sort-btn" @click="toggleSort('reference')">
             <span>Référence</span>
@@ -979,17 +975,6 @@ async function handleSaveProduct() {
               class="custom-checkbox"
               :checked="selectedProductIds.has(product.id)"
               @change="toggleSelectProduct(product.id)"
-            />
-          </td>
-          <td class="col-photo">
-            <ProductThumbnail
-              :product-id="product.id"
-              :has-image="product.hasImage"
-              :image-updated-at="product.imageUpdatedAt"
-              :alt="product.name"
-              :size="40"
-              clickable
-              @zoom="lightboxProduct = product"
             />
           </td>
           <td class="font-mono font-bold">{{ product.reference }}</td>
@@ -1258,12 +1243,6 @@ async function handleSaveProduct() {
       :product-ids="Array.from(selectedProductIds)"
       @success="onBulkCategorySuccess"
     />
-
-    <!-- Uncropped Product Photo Lightbox -->
-    <ImageLightboxModal
-      :product="lightboxProduct"
-      @close="lightboxProduct = null"
-    />
   </div>
 </template>
 
@@ -1272,10 +1251,6 @@ async function handleSaveProduct() {
   display: flex;
   flex-direction: column;
   gap: 20px;
-}
-
-.col-photo {
-  width: 56px;
 }
 
 .product-photo-section {

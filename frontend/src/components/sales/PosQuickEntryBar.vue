@@ -358,7 +358,6 @@ defineExpose({
           <table class="results-table">
             <thead>
               <tr>
-                <th class="r-col-thumb"></th>
                 <th class="r-col-name">Désignation</th>
                 <th class="r-col-ref">Référence</th>
                 <th class="r-col-stock">Stock</th>
@@ -373,18 +372,6 @@ defineExpose({
                 @mouseenter="highlightedIndex = idx"
                 @mousedown.prevent="handlePickProduct(prod)"
               >
-                <td class="r-col-thumb" @mousedown.stop.prevent @click.stop.prevent>
-                  <ProductThumbnail
-                    :product-id="prod.id"
-                    :has-image="prod.hasImage"
-                    :image-updated-at="prod.imageUpdatedAt"
-                    :alt="prod.name"
-                    :size="36"
-                    clickable
-                    eager
-                    @zoom="emit('zoom-product', prod)"
-                  />
-                </td>
                 <td class="r-col-name">
                   <span class="res-name">{{ prod.name }}</span>
                   <span v-if="prod.brand" class="res-brand">({{ prod.brand }})</span>
@@ -778,11 +765,6 @@ defineExpose({
   font-size: 10px;
   color: var(--color-text-tertiary);
   margin-top: 2px;
-}
-
-.r-col-thumb {
-  width: 48px;
-  padding-right: 2px !important;
 }
 
 .results-empty {
