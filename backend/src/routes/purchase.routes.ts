@@ -469,10 +469,13 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), as
 
       const productMap = new Map<number, any>();
       for (const pid of uniqueProductIds) {
-        const prodRes = await dbClient.query('SELECT id, name, reference, purchase_price FROM products WHERE id = $1 FOR UPDATE', [pid]);
+        const prodRes = await dbClient.query('SELECT id, name, reference, purchase_price, active FROM products WHERE id = $1 FOR UPDATE', [pid]);
         const prod = prodRes.rows[0];
         if (!prod) {
           throw new Error(`Produit introuvable avec l'identifiant ${pid}`);
+        }
+        if (!prod.active) {
+          throw new Error(`Le produit "${prod.name}" est archivé et ne peut pas être acheté.`);
         }
         productMap.set(pid, prod);
       }
@@ -913,10 +916,13 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
         const productInfoMap = new Map<number, any>();
 
         for (const pid of allProductIds) {
-          const prodRes = await dbClient.query('SELECT id, name, purchase_price FROM products WHERE id = $1 FOR UPDATE', [pid]);
+          const prodRes = await dbClient.query('SELECT id, name, purchase_price, active FROM products WHERE id = $1 FOR UPDATE', [pid]);
           const product = prodRes.rows[0];
           if (!product) {
             throw new Error(`Produit introuvable avec l'identifiant ${pid}`);
+          }
+          if (!product.active && !oldMap.has(pid)) {
+            throw new Error(`Le produit "${product.name}" est archivé et ne peut pas être ajouté à un achat.`);
           }
           productInfoMap.set(pid, product);
 

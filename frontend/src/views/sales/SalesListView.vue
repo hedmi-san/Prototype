@@ -43,6 +43,7 @@ interface EditSaleLineItem {
   quantity: number;
   unitPrice: number;
   priceTier?: SellingPriceTier;
+  fallbackLabel?: string;
 }
 
 const editPriceTier = ref<SellingPriceTier>('gros');
@@ -295,6 +296,7 @@ async function openEditModal(sale: Sale) {
         productId: i.productId,
         quantity: i.quantity,
         unitPrice: i.unitPrice,
+        fallbackLabel: `[${i.productReference || i.productId}] ${i.productName || 'Produit'} (Archivé)`,
       })
     ),
   };
@@ -1108,6 +1110,12 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
               required
               @change="() => onEditProductSelect(item)"
             >
+              <option
+                v-if="item.productId && !getEditProduct(item.productId)"
+                :value="item.productId"
+              >
+                {{ item.fallbackLabel || `Produit #${item.productId} (Archivé)` }}
+              </option>
               <option v-for="p in products" :key="p.id" :value="p.id">
                 [{{ p.reference }}] {{ p.name }}
               </option>

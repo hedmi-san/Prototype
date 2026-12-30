@@ -5,7 +5,7 @@ import { useCompanyStore } from '../../stores/company.store';
 import { useCategoryStore } from '../../stores/category.store';
 import { useProductStore } from '../../stores/product.store';
 import { productService } from '../../services/catalog.service';
-import type { Product, ProductSortBy, SortOrder } from '../../types';
+import type { Product, ProductDeletionPreview, ProductSortBy, SortOrder } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
 import AppTable from '../../components/common/AppTable.vue';
 import AppButton from '../../components/common/AppButton.vue';
@@ -29,8 +29,32 @@ const loading = ref(true);
 const searchQuery = ref('');
 const selectedBrand = ref('');
 const selectedCategory = ref('');
+const statusFilter = ref<'active' | 'archived'>('active');
+const activeCount = ref(0);
+const archivedCount = ref(0);
 const sortBy = ref<ProductSortBy>('name');
 const sortOrder = ref<SortOrder>('asc');
+
+// Delete / Archive / Restore state
+const showDeleteModal = ref(false);
+const deleteTargetProduct = ref<Product | null>(null);
+const deletePreview = ref<ProductDeletionPreview | null>(null);
+const loadingDeletePreview = ref(false);
+const deletingProduct = ref(false);
+const deleteModalError = ref('');
+const restoringProductId = ref<number | null>(null);
+const feedbackMessage = ref('');
+const feedbackVariant = ref<'success' | 'info' | 'danger'>('success');
+let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+function showFeedback(message: string, variant: 'success' | 'info' | 'danger' = 'success') {
+  feedbackMessage.value = message;
+  feedbackVariant.value = variant;
+  if (feedbackTimer) clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => {
+    feedbackMessage.value = '';
+  }, 6000);
+}
 
 // Category modals state
 const showCategoryManager = ref(false);
@@ -271,6 +295,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleWindowFocus);
   document.removeEventListener('click', onDocumentClick);
   clearTimeout(searchTimeout);
+  if (feedbackTimer) clearTimeout(feedbackTimer);
 });
 
 function closeDropdowns() {
@@ -286,7 +311,7 @@ function onDocumentClick(event: MouseEvent) {
 }
 
 function handleWindowFocus() {
-  if (document.visibilityState === 'visible' && !showProductModal.value && !showCategoryManager.value && !showBulkCategoryModal.value) {
+  if (document.visibilityState === 'visible' && !showProductModal.value && !showDeleteModal.value && !showCategoryManager.value && !showBulkCategoryModal.value) {
     fetchProducts(false);
     fetchBrands();
     categoryStore.fetchCategories(true);
@@ -296,7 +321,7 @@ function handleWindowFocus() {
 async function fetchBrands() {
   loadingBrands.value = true;
   try {
-    brands.value = await productService.getBrands();
+    brands.value = await productService.getBrands(statusFilter.value);
   } catch (err) {
     console.error('Failed to load brands', err);
   } finally {
@@ -315,6 +340,7 @@ async function fetchProducts(showLoading = true) {
       search: searchQuery.value.trim() || undefined,
       brand: selectedBrand.value || undefined,
       categoryId: selectedCategory.value || undefined,
+      status: statusFilter.value,
       sortBy: sortBy.value,
       sortOrder: sortOrder.value,
     });
@@ -325,6 +351,10 @@ async function fetchProducts(showLoading = true) {
     total.value = res.pagination.total;
     totalPages.value = res.pagination.totalPages;
     page.value = res.pagination.page;
+    if (res.counts) {
+      activeCount.value = res.counts.active;
+      archivedCount.value = res.counts.archived;
+    }
   } catch (err) {
     if (currentReqId === lastRequestId) {
       console.error('Failed to load products', err);
@@ -360,6 +390,95 @@ watch(selectedCategory, async () => {
   page.value = 1;
   await fetchProducts();
 });
+
+function switchStatusTab(nextStatus: 'active' | 'archived') {
+  if (statusFilter.value === nextStatus) return;
+  statusFilter.value = nextStatus;
+  selectedBrand.value = '';
+  clearSelection();
+  page.value = 1;
+  void Promise.all([fetchProducts(), fetchBrands()]);
+}
+
+async function openDeleteModal(product: Product) {
+  deleteTargetProduct.value = product;
+  deletePreview.value = null;
+  deleteModalError.value = '';
+  loadingDeletePreview.value = true;
+  showDeleteModal.value = true;
+
+  try {
+    deletePreview.value = await productService.getProductDeletionPreview(product.id);
+  } catch (err: any) {
+    deleteModalError.value = err?.response?.data?.message || 'Impossible de vérifier l\'historique du produit.';
+  } finally {
+    loadingDeletePreview.value = false;
+  }
+}
+
+async function confirmDeleteOrArchive() {
+  if (!deleteTargetProduct.value) return;
+  deletingProduct.value = true;
+  deleteModalError.value = '';
+
+  try {
+    const result = await productService.deleteProduct(deleteTargetProduct.value.id);
+    invalidateProductImage(result.id);
+    const nextSel = new Set(selectedProductIds.value);
+    nextSel.delete(result.id);
+    selectedProductIds.value = nextSel;
+
+    showDeleteModal.value = false;
+    deleteTargetProduct.value = null;
+    deletePreview.value = null;
+
+    if (result.action === 'DELETED') {
+      showFeedback(`Produit "${result.name}" (${result.reference}) supprimé définitivement.`, 'success');
+    } else {
+      const stockInfo = result.stockZeroedBy !== 0
+        ? ` Stock remis à 0 (${result.stockZeroedBy} → 0).`
+        : '';
+      showFeedback(
+        `Produit "${result.name}" (${result.reference}) archivé sans affecter l'historique.${stockInfo}`,
+        'info'
+      );
+    }
+
+    await Promise.all([
+      fetchProducts(),
+      fetchBrands(),
+      categoryStore.fetchCategories(true),
+      productStore.fetchProducts(true),
+    ]);
+  } catch (err: any) {
+    deleteModalError.value = err?.response?.data?.message || 'Impossible de supprimer ou archiver ce produit.';
+  } finally {
+    deletingProduct.value = false;
+  }
+}
+
+async function handleRestoreProduct(product: Product) {
+  restoringProductId.value = product.id;
+  try {
+    await productService.restoreProduct(product.id);
+    const nextSel = new Set(selectedProductIds.value);
+    nextSel.delete(product.id);
+    selectedProductIds.value = nextSel;
+
+    showFeedback(`Produit "${product.name}" (${product.reference}) restauré dans le catalogue actif.`, 'success');
+
+    await Promise.all([
+      fetchProducts(),
+      fetchBrands(),
+      categoryStore.fetchCategories(true),
+      productStore.fetchProducts(true),
+    ]);
+  } catch (err: any) {
+    showFeedback(err?.response?.data?.message || 'Échec de la restauration du produit.', 'danger');
+  } finally {
+    restoringProductId.value = null;
+  }
+}
 
 function onSortDropdownChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value;
@@ -444,6 +563,7 @@ async function getTargetProductsForAction(
     search: searchQuery.value.trim() || undefined,
     brand: selectedBrand.value || undefined,
     categoryId: selectedCategory.value || undefined,
+    status: statusFilter.value,
     sortBy: sortBy.value,
     sortOrder: sortOrder.value,
   });
@@ -481,6 +601,7 @@ async function handleExportCsv(scope: 'all' | 'selection') {
         search: searchQuery.value.trim() || undefined,
         brand: selectedBrand.value || undefined,
         categoryId: selectedCategory.value || undefined,
+        status: statusFilter.value,
       });
     }
   } catch (err) {
@@ -802,6 +923,32 @@ async function handleSaveProduct() {
       </div>
     </div>
 
+    <!-- Action Feedback Banner -->
+    <div v-if="feedbackMessage" :class="['feedback-banner', `feedback-${feedbackVariant}`]">
+      <span>{{ feedbackMessage }}</span>
+      <button type="button" class="feedback-close-btn" @click="feedbackMessage = ''">✕</button>
+    </div>
+
+    <!-- Active / Archived Status Switcher -->
+    <div v-if="authStore.isAdmin || authStore.isManager || archivedCount > 0" class="status-tabs-bar">
+      <button
+        type="button"
+        :class="['status-tab-pill', { active: statusFilter === 'active' }]"
+        @click="switchStatusTab('active')"
+      >
+        <span>Produits actifs</span>
+        <span class="status-tab-count">{{ activeCount }}</span>
+      </button>
+      <button
+        type="button"
+        :class="['status-tab-pill', { active: statusFilter === 'archived' }]"
+        @click="switchStatusTab('archived')"
+      >
+        <span>Archivés</span>
+        <span class="status-tab-count">{{ archivedCount }}</span>
+      </button>
+    </div>
+
     <!-- Search & Filters Control Bar -->
     <div class="filter-bar">
       <div class="filter-controls-left">
@@ -890,7 +1037,12 @@ async function handleSaveProduct() {
     </div>
 
     <!-- Products Table -->
-    <AppTable :loading="loading" :empty="!products.length" empty-text="Aucun produit trouvé" :columns-count="11">
+    <AppTable
+      :loading="loading"
+      :empty="!products.length"
+      :empty-text="statusFilter === 'archived' ? 'Aucun produit archivé' : 'Aucun produit trouvé'"
+      :columns-count="11"
+    >
       <template #header>
         <th class="col-checkbox">
           <input
@@ -1009,7 +1161,10 @@ async function handleSaveProduct() {
           </td>
           <td class="font-mono font-bold">{{ product.reference }}</td>
           <td>
-            <strong>{{ product.name }}</strong>
+            <div class="product-name-line">
+              <strong>{{ product.name }}</strong>
+              <AppBadge v-if="!product.active" variant="warning" size="sm">Archivé</AppBadge>
+            </div>
             <span class="text-caption text-muted" style="display: block;">
               Unité : {{ product.unit }}
               <template v-if="product.boxSize && product.boxSize > 0">
@@ -1043,17 +1198,48 @@ async function handleSaveProduct() {
           </td>
           <td>
             <div class="action-buttons">
-              <button
-                class="icon-action-btn"
-                title="Modifier la fiche produit"
-                @click="openEditModal(product)"
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                </svg>
-                Modifier
-              </button>
+              <template v-if="product.active">
+                <button
+                  class="icon-action-btn"
+                  title="Modifier la fiche produit"
+                  @click="openEditModal(product)"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                  </svg>
+                  Modifier
+                </button>
+                <button
+                  v-if="authStore.isAdmin || authStore.isManager"
+                  class="icon-action-btn icon-action-danger"
+                  title="Supprimer ou archiver ce produit"
+                  @click="openDeleteModal(product)"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                  </svg>
+                </button>
+              </template>
+              <template v-else>
+                <button
+                  v-if="authStore.isAdmin || authStore.isManager"
+                  class="icon-action-btn icon-action-restore"
+                  :disabled="restoringProductId === product.id"
+                  title="Restaurer ce produit dans le catalogue actif"
+                  @click="handleRestoreProduct(product)"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="1 4 1 10 7 10" />
+                    <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+                  </svg>
+                  {{ restoringProductId === product.id ? 'Restauration...' : 'Restaurer' }}
+                </button>
+              </template>
             </div>
           </td>
         </tr>
@@ -1294,6 +1480,87 @@ async function handleSaveProduct() {
       :product-ids="Array.from(selectedProductIds)"
       @success="onBulkCategorySuccess"
     />
+
+    <!-- Smart Delete / Archive Confirmation Modal -->
+    <AppModal
+      v-model="showDeleteModal"
+      :title="deletePreview && !deletePreview.canHardDelete ? 'Archiver le produit' : 'Supprimer le produit'"
+      max-width="500px"
+    >
+      <div v-if="deleteModalError" class="modal-error-banner">
+        {{ deleteModalError }}
+      </div>
+
+      <div v-if="loadingDeletePreview" class="delete-preview-loading">
+        Vérification de l'historique des ventes, achats et factures...
+      </div>
+
+      <div v-else-if="deletePreview" class="delete-preview-body">
+        <div class="delete-target-summary">
+          <span class="font-mono font-bold">{{ deletePreview.reference }}</span>
+          <span class="delete-target-sep">—</span>
+          <strong>{{ deletePreview.name }}</strong>
+        </div>
+
+        <template v-if="deletePreview.canHardDelete">
+          <p class="delete-desc">
+            Ce produit n'est lié à aucune vente, achat ni facture. Il sera
+            <strong>supprimé définitivement</strong> du catalogue (ainsi que sa photo et son stock).
+          </p>
+          <p class="delete-note">Cette action est irréversible.</p>
+        </template>
+
+        <template v-else>
+          <p class="delete-desc">
+            Ce produit possède un historique transactionnel. Pour préserver toutes les ventes passées,
+            factures et calculs financiers (marge, coût d'achat, bénéfices), il sera
+            <strong>archivé</strong> au lieu d'être supprimé physiquement.
+          </p>
+
+          <div class="usage-badges-row">
+            <span v-if="deletePreview.salesCount > 0" class="usage-chip">
+              {{ deletePreview.salesCount }} ligne(s) de vente
+            </span>
+            <span v-if="deletePreview.purchasesCount > 0" class="usage-chip">
+              {{ deletePreview.purchasesCount }} ligne(s) d'achat
+            </span>
+            <span v-if="deletePreview.facturesCount > 0" class="usage-chip">
+              {{ deletePreview.facturesCount }} ligne(s) de facture
+            </span>
+          </div>
+
+          <div v-if="deletePreview.currentStock !== 0" class="stock-zero-notice">
+            <strong>Stock actuel : {{ deletePreview.currentStock }} unité(s).</strong>
+            Le stock sera automatiquement remis à <strong>0</strong> avec un mouvement d'ajustement enregistré
+            (<code>ARCHIVE-PRODUIT</code>).
+          </div>
+
+          <ul class="archive-effects-list">
+            <li>Masqué du catalogue actif, du POS (ventes), des achats et des alertes de stock.</li>
+            <li>La référence <strong class="font-mono">{{ deletePreview.reference }}</strong> reste réservée.</li>
+            <li>Restaurable à tout moment depuis l'onglet <strong>Archivés</strong>.</li>
+          </ul>
+        </template>
+      </div>
+
+      <template #footer>
+        <AppButton
+          variant="secondary"
+          :disabled="deletingProduct"
+          @click="showDeleteModal = false"
+        >
+          Annuler
+        </AppButton>
+        <AppButton
+          v-if="deletePreview"
+          variant="danger"
+          :loading="deletingProduct"
+          @click="confirmDeleteOrArchive"
+        >
+          {{ deletePreview.canHardDelete ? 'Supprimer définitivement' : 'Archiver le produit' }}
+        </AppButton>
+      </template>
+    </AppModal>
   </div>
 </template>
 
@@ -1828,6 +2095,218 @@ async function handleSaveProduct() {
 .icon-action-btn:hover {
   background-color: var(--color-surface-hover);
   border-color: var(--color-border-dark);
+}
+
+.icon-action-danger {
+  color: var(--color-danger, #dc2626);
+}
+
+.icon-action-danger:hover {
+  background-color: var(--color-danger-bg, #fee2e2);
+  border-color: var(--color-danger-border, #fca5a5);
+  color: var(--color-danger, #dc2626);
+}
+
+.icon-action-restore {
+  color: #15803d;
+  border-color: #bbf7d0;
+  background-color: #f0fdf4;
+}
+
+.icon-action-restore:hover:not(:disabled) {
+  background-color: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+.icon-action-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.product-name-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.feedback-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.feedback-success {
+  background-color: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+}
+
+.feedback-info {
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+}
+
+.feedback-danger {
+  background-color: var(--color-danger-bg, #fee2e2);
+  border: 1px solid var(--color-danger-border, #fca5a5);
+  color: var(--color-danger, #dc2626);
+}
+
+.feedback-close-btn {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 4px;
+  opacity: 0.75;
+}
+
+.feedback-close-btn:hover {
+  opacity: 1;
+}
+
+.status-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.status-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 9999px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.status-tab-pill:hover {
+  border-color: var(--color-border-dark);
+  color: var(--color-text-primary);
+}
+
+.status-tab-pill.active {
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+.status-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  background-color: rgba(15, 23, 42, 0.08);
+  color: inherit;
+}
+
+.status-tab-pill.active .status-tab-count {
+  background-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.delete-preview-loading {
+  padding: 16px 4px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.delete-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.delete-target-summary {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm, 6px);
+  background-color: var(--color-surface, #f8fafc);
+  border: 1px solid var(--color-border, #e2e8f0);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.delete-target-sep {
+  color: var(--color-text-secondary);
+}
+
+.delete-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--color-text-primary);
+}
+
+.delete-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--color-danger, #dc2626);
+  font-weight: 500;
+}
+
+.usage-badges-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.usage-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.stock-zero-notice {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm, 6px);
+  background-color: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.archive-effects-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
 }
 
 .modal-form {

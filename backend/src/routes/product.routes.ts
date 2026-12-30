@@ -84,8 +84,14 @@ async function resolveValidCategory(rawCategoryId: any): Promise<{ categoryId: n
 
 router.get('/brands', authenticate, async (req: AuthRequest, res) => {
   try {
+    const statusParam = (req.query.status as string | undefined)?.trim().toLowerCase();
+    const activeClause = statusParam === 'archived'
+      ? 'active = FALSE AND '
+      : statusParam === 'all'
+      ? ''
+      : 'active = TRUE AND ';
     const result = await query(
-      "SELECT DISTINCT brand FROM products WHERE brand IS NOT NULL AND TRIM(brand) != '' ORDER BY brand ASC"
+      `SELECT DISTINCT brand FROM products WHERE ${activeClause}brand IS NOT NULL AND TRIM(brand) != '' ORDER BY brand ASC`
     );
     const brands = result.rows.map((r: any) => r.brand);
     return sendSuccess(res, brands);
@@ -103,6 +109,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const search = (req.query.search as string | undefined)?.trim();
     const brand = (req.query.brand as string | undefined)?.trim();
     const categoryIdParam = (req.query.categoryId as string | undefined)?.trim();
+    const statusParam = (req.query.status as string | undefined)?.trim().toLowerCase();
     const idsParam = (req.query.ids as string | undefined)?.trim();
     const sortBy = (req.query.sortBy as string | undefined)?.trim();
     const sortOrder = (req.query.sortOrder as string | undefined)?.toLowerCase() === 'desc' ? 'DESC' : 'ASC';
@@ -126,6 +133,12 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     }
 
     if (!hasExplicitIds) {
+      if (statusParam === 'archived') {
+        whereClauses.push('p.active = FALSE');
+      } else if (statusParam !== 'all') {
+        whereClauses.push('p.active = TRUE');
+      }
+
       if (search) {
         const p1 = params.length + 1;
         const p2 = params.length + 2;
@@ -213,6 +226,14 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const result = await query(selectSql, selectParams);
     const items = result.rows.map(mapProductRow);
 
+    const statusCountsRes = await query(`
+      SELECT
+        COUNT(*) FILTER (WHERE active = TRUE)::int AS active_count,
+        COUNT(*) FILTER (WHERE active = FALSE)::int AS archived_count
+      FROM products
+    `);
+    const statusCountsRow = statusCountsRes.rows[0] || {};
+
     return sendSuccess(res, {
       items,
       pagination: {
@@ -220,6 +241,10 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
         limit: effectiveLimit,
         total,
         totalPages,
+      },
+      counts: {
+        active: Number(statusCountsRow.active_count || 0),
+        archived: Number(statusCountsRow.archived_count || 0),
       },
     });
   } catch (err: any) {
@@ -232,6 +257,7 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
     const search = (req.query.search as string | undefined)?.trim();
     const brand = (req.query.brand as string | undefined)?.trim();
     const categoryIdParam = (req.query.categoryId as string | undefined)?.trim();
+    const statusParam = (req.query.status as string | undefined)?.trim().toLowerCase();
     const idsParam = (req.query.ids as string | undefined)?.trim();
 
     let sql = 'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id';
@@ -253,6 +279,12 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
     }
 
     if (!hasExplicitIds) {
+      if (statusParam === 'archived') {
+        whereClauses.push('p.active = FALSE');
+      } else if (statusParam !== 'all') {
+        whereClauses.push('p.active = TRUE');
+      }
+
       if (search) {
         const p1 = params.length + 1;
         const p2 = params.length + 2;
@@ -538,6 +570,220 @@ router.delete('/:id/image', authenticate, requireRole('ADMIN', 'MANAGER'), async
   }
 });
 
+router.get('/:id/deletion-preview', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendError(res, 'Identifiant produit invalide', 400);
+    }
+
+    const prodRes = await query('SELECT id, reference, name, active FROM products WHERE id = $1', [id]);
+    const product = prodRes.rows[0];
+    if (!product) {
+      return sendError(res, `Produit introuvable avec l'id ${id}`, 404);
+    }
+
+    const [salesRes, purchasesRes, facturesRes, stockRes] = await Promise.all([
+      query('SELECT COUNT(*)::int AS cnt FROM sale_items WHERE product_id = $1', [id]),
+      query('SELECT COUNT(*)::int AS cnt FROM purchase_items WHERE product_id = $1', [id]),
+      query('SELECT COUNT(*)::int AS cnt FROM facture_items WHERE product_id = $1', [id]),
+      query('SELECT COALESCE(physical_quantity, 0)::int AS qty FROM stock WHERE product_id = $1', [id]),
+    ]);
+
+    const salesCount = Number(salesRes.rows[0]?.cnt || 0);
+    const purchasesCount = Number(purchasesRes.rows[0]?.cnt || 0);
+    const facturesCount = Number(facturesRes.rows[0]?.cnt || 0);
+    const currentStock = Number(stockRes.rows[0]?.qty || 0);
+    const canHardDelete = salesCount === 0 && purchasesCount === 0 && facturesCount === 0;
+
+    return sendSuccess(res, {
+      productId: product.id,
+      reference: product.reference,
+      name: product.name,
+      active: Boolean(product.active),
+      salesCount,
+      purchasesCount,
+      facturesCount,
+      currentStock,
+      canHardDelete,
+      recommendedAction: canHardDelete ? 'DELETE' : 'ARCHIVE',
+    });
+  } catch (err: any) {
+    return sendError(res, err.message, 500);
+  }
+});
+
+router.delete('/:id', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendError(res, 'Identifiant produit invalide', 400);
+    }
+
+    const outcome = await runTransaction(async (client) => {
+      const prodRes = await client.query('SELECT * FROM products WHERE id = $1 FOR UPDATE', [id]);
+      const product = prodRes.rows[0];
+      if (!product) {
+        return { error: `Produit introuvable avec l'id ${id}`, status: 404 as const };
+      }
+
+      const [salesRes, purchasesRes, facturesRes] = await Promise.all([
+        client.query('SELECT COUNT(*)::int AS cnt FROM sale_items WHERE product_id = $1', [id]),
+        client.query('SELECT COUNT(*)::int AS cnt FROM purchase_items WHERE product_id = $1', [id]),
+        client.query('SELECT COUNT(*)::int AS cnt FROM facture_items WHERE product_id = $1', [id]),
+      ]);
+
+      const salesCount = Number(salesRes.rows[0]?.cnt || 0);
+      const purchasesCount = Number(purchasesRes.rows[0]?.cnt || 0);
+      const facturesCount = Number(facturesRes.rows[0]?.cnt || 0);
+      const canHardDelete = salesCount === 0 && purchasesCount === 0 && facturesCount === 0;
+
+      if (canHardDelete) {
+        await client.query('DELETE FROM products WHERE id = $1', [id]);
+        return {
+          action: 'DELETED' as const,
+          product,
+          stockZeroedBy: 0,
+          counts: { salesCount, purchasesCount, facturesCount },
+        };
+      }
+
+      if (!product.active) {
+        return { error: 'Ce produit est déjà archivé.', status: 400 as const };
+      }
+
+      await client.query('UPDATE products SET active = FALSE, updated_at = NOW() WHERE id = $1', [id]);
+
+      let stockZeroedBy = 0;
+      const stockRes = await client.query(
+        'SELECT id, physical_quantity FROM stock WHERE product_id = $1 FOR UPDATE',
+        [id]
+      );
+      const stockRow = stockRes.rows[0];
+      if (stockRow && Number(stockRow.physical_quantity) !== 0) {
+        const prevQty = Number(stockRow.physical_quantity);
+        stockZeroedBy = prevQty;
+        await client.query(
+          'UPDATE stock SET physical_quantity = 0, updated_at = NOW() WHERE id = $1',
+          [stockRow.id]
+        );
+        await client.query(
+          `INSERT INTO stock_movements (product_id, movement_type, quantity_change, reference, notes)
+           VALUES ($1, 'ADJUSTMENT', $2, 'ARCHIVE-PRODUIT', $3)`,
+          [
+            id,
+            -prevQty,
+            `Archivage du produit ${product.name} (${product.reference}) : remise à zéro du stock (${prevQty} → 0)`,
+          ]
+        );
+      }
+
+      return {
+        action: 'ARCHIVED' as const,
+        product,
+        stockZeroedBy,
+        counts: { salesCount, purchasesCount, facturesCount },
+      };
+    });
+
+    if ('error' in outcome) {
+      return sendError(res, outcome.error ?? 'Operation failed', outcome.status);
+    }
+
+    if (outcome.action === 'DELETED') {
+      await logAudit(
+        req.user,
+        'PRODUCT_DELETED',
+        'PRODUCT',
+        id,
+        `Permanently deleted unused product ${outcome.product.name} (${outcome.product.reference})`
+      );
+      return sendSuccess(
+        res,
+        {
+          id,
+          reference: outcome.product.reference,
+          name: outcome.product.name,
+          action: 'DELETED',
+          stockZeroedBy: 0,
+          counts: outcome.counts,
+        },
+        'Produit supprimé définitivement'
+      );
+    }
+
+    const stockAuditSuffix = outcome.stockZeroedBy !== 0
+      ? ` — stock remis à zéro (${outcome.stockZeroedBy} → 0)`
+      : '';
+    await logAudit(
+      req.user,
+      'PRODUCT_ARCHIVED',
+      'PRODUCT',
+      id,
+      `Archived product ${outcome.product.name} (${outcome.product.reference}) [ventes: ${outcome.counts.salesCount}, achats: ${outcome.counts.purchasesCount}, factures: ${outcome.counts.facturesCount}]${stockAuditSuffix}`
+    );
+
+    return sendSuccess(
+      res,
+      {
+        id,
+        reference: outcome.product.reference,
+        name: outcome.product.name,
+        action: 'ARCHIVED',
+        stockZeroedBy: outcome.stockZeroedBy,
+        counts: outcome.counts,
+      },
+      'Produit archivé avec succès'
+    );
+  } catch (err: any) {
+    return sendError(res, err.message, 500);
+  }
+});
+
+router.post('/:id/restore', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendError(res, 'Identifiant produit invalide', 400);
+    }
+
+    const prodRes = await query('SELECT * FROM products WHERE id = $1', [id]);
+    const current = prodRes.rows[0];
+    if (!current) {
+      return sendError(res, `Produit introuvable avec l'id ${id}`, 404);
+    }
+    if (current.active) {
+      return sendError(res, 'Ce produit est déjà actif.', 400);
+    }
+
+    await query('UPDATE products SET active = TRUE, updated_at = NOW() WHERE id = $1', [id]);
+
+    const refreshedRes = await query(
+      `SELECT p.*, c.name AS category_name,
+              (pi.product_id IS NOT NULL) AS has_image,
+              pi.updated_at AS image_updated_at
+       FROM products p
+       LEFT JOIN categories c ON p.category_id = c.id
+       LEFT JOIN product_images pi ON pi.product_id = p.id
+       WHERE p.id = $1`,
+      [id]
+    );
+    const restored = refreshedRes.rows[0];
+
+    await logAudit(
+      req.user,
+      'PRODUCT_RESTORED',
+      'PRODUCT',
+      id,
+      `Restored archived product ${current.name} (${current.reference})`
+    );
+
+    return sendSuccess(res, mapProductRow(restored), 'Produit restauré avec succès');
+  } catch (err: any) {
+    return sendError(res, err.message, 500);
+  }
+});
+
 router.get('/:id', authenticate, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
@@ -608,8 +854,15 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: Auth
     const configuredDefaultBrand = String(companyRes.rows[0]?.default_brand || '').trim();
     const validBrand = (typeof brand === 'string' && brand.trim()) ? brand.trim() : configuredDefaultBrand;
 
-    const existing = await query('SELECT id FROM products WHERE reference = $1', [reference]);
+    const existing = await query('SELECT id, active FROM products WHERE reference = $1', [reference]);
     if (existing.rowCount && existing.rowCount > 0) {
+      if (!existing.rows[0].active) {
+        return sendError(
+          res,
+          `Un produit archivé porte déjà la référence "${reference}". Restaurez-le depuis l'onglet Archivés ou utilisez une autre référence.`,
+          400
+        );
+      }
       return sendError(res, `Product with reference ${reference} already exists`, 400);
     }
 
@@ -967,7 +1220,7 @@ router.post('/import-batch', authenticate, requireRole('ADMIN', 'MANAGER'), asyn
         SELECT p.id, p.reference, COALESCE(s.physical_quantity, 0) as current_qty
         FROM products p
         LEFT JOIN stock s ON s.product_id = p.id
-        WHERE p.reference = ANY($1::varchar[])
+        WHERE p.reference = ANY($1::varchar[]) AND p.active = TRUE
       `;
       const lookupRes = await client.query(lookupSql, [refs]);
       const productLookup = new Map<string, { id: number; currentQty: number }>();

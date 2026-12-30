@@ -393,10 +393,12 @@ router.post('/', authenticate, async (req, res) => {
             }
             // 2. Deduct stock (allowing negative physical_quantity) & calculate total
             for (const item of items) {
-                const prodRes = await client.query('SELECT id, name, sale_price FROM products WHERE id = $1', [item.productId]);
+                const prodRes = await client.query('SELECT id, name, sale_price, active FROM products WHERE id = $1', [item.productId]);
                 const product = prodRes.rows[0];
                 if (!product)
                     throw new Error(`Product not found with id ${item.productId}`);
+                if (!product.active)
+                    throw new Error(`Le produit "${product.name}" est archivé et ne peut pas être vendu.`);
                 await client.query('INSERT INTO stock (product_id, physical_quantity) VALUES ($1, 0) ON CONFLICT (product_id) DO NOTHING', [item.productId]);
                 const stockRes = await client.query('SELECT * FROM stock WHERE product_id = $1 FOR UPDATE', [item.productId]);
                 const stock = stockRes.rows[0];
@@ -710,10 +712,13 @@ router.put('/:id', authenticate, async (req, res) => {
                 const stockRowsMap = new Map();
                 const productInfoMap = new Map();
                 for (const pid of allProductIds) {
-                    const prodRes = await client.query('SELECT id, name, sale_price, purchase_price FROM products WHERE id = $1', [pid]);
+                    const prodRes = await client.query('SELECT id, name, sale_price, purchase_price, active FROM products WHERE id = $1', [pid]);
                     const product = prodRes.rows[0];
                     if (!product)
                         throw new Error(`Produit introuvable avec l'identifiant ${pid}`);
+                    if (!product.active && !oldMap.has(pid)) {
+                        throw new Error(`Le produit "${product.name}" est archivé et ne peut pas être ajouté à une vente.`);
+                    }
                     productInfoMap.set(pid, product);
                     const stockRes = await client.query('SELECT id, physical_quantity FROM stock WHERE product_id = $1 FOR UPDATE', [pid]);
                     if (!stockRes.rows[0]) {

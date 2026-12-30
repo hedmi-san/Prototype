@@ -27,7 +27,7 @@ router.get('/', authenticate, async (_req: AuthRequest, res) => {
         c.updated_at,
         COUNT(p.id)::int AS product_count
       FROM categories c
-      LEFT JOIN products p ON p.category_id = c.id
+      LEFT JOIN products p ON p.category_id = c.id AND p.active = TRUE
       GROUP BY c.id
       ORDER BY LOWER(c.name) ASC, c.id ASC
     `);
@@ -119,7 +119,7 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: Au
       [rawName, rawDescription, id]
     );
 
-    const countRes = await query('SELECT COUNT(*)::int AS product_count FROM products WHERE category_id = $1', [id]);
+    const countRes = await query('SELECT COUNT(*)::int AS product_count FROM products WHERE category_id = $1 AND active = TRUE', [id]);
     const updated = mapCategoryRow({
       ...updateRes.rows[0],
       product_count: countRes.rows[0]?.product_count ?? 0,

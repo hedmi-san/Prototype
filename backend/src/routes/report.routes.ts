@@ -138,6 +138,7 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req: AuthR
              COUNT(DISTINCT s.product_id) as total_products
       FROM stock s
       JOIN products p ON s.product_id = p.id
+      WHERE p.active = TRUE
     `);
     const stockStats = stockRes.rows[0];
     const totalStockValuation = Number(stockStats?.total_valuation || 0);
@@ -235,15 +236,20 @@ router.get(['/dashboard', '/dashboard-metrics'], authenticate, async (req: AuthR
       ordersCount: Number(r.orders_count || 0),
     }));
 
-    // 7. Low Stock & Out of Stock Alerts
-    const outOfStockRes = await query(`SELECT COUNT(*) as count FROM stock s WHERE s.physical_quantity <= 0`);
+    // 7. Low Stock & Out of Stock Alerts (active products only)
+    const outOfStockRes = await query(`
+      SELECT COUNT(*) as count
+      FROM stock s
+      JOIN products p ON s.product_id = p.id
+      WHERE p.active = TRUE AND s.physical_quantity <= 0
+    `);
     const outOfStockCount = Number(outOfStockRes.rows[0]?.count || 0);
 
     const lowStockRes = await query(`
       SELECT COUNT(*) as count
       FROM stock s
       JOIN products p ON s.product_id = p.id
-      WHERE s.physical_quantity > 0 AND s.physical_quantity <= p.min_stock_alert
+      WHERE p.active = TRUE AND s.physical_quantity > 0 AND s.physical_quantity <= p.min_stock_alert
     `);
     const lowStockCount = Number(lowStockRes.rows[0]?.count || 0);
 
@@ -341,6 +347,7 @@ router.get('/stock-valuation', authenticate, async (req: AuthRequest, res) => {
              ((GREATEST(s.physical_quantity, 0) * p.sale_price) - (GREATEST(s.physical_quantity, 0) * p.purchase_price)) as potential_margin
       FROM stock s
       JOIN products p ON s.product_id = p.id
+      WHERE p.active = TRUE
       ORDER BY p.name ASC
     `;
 

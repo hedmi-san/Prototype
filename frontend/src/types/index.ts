@@ -509,10 +509,42 @@ export interface ProductQueryParams {
   search?: string;
   brand?: string;
   categoryId?: number | string;
+  status?: 'active' | 'archived' | 'all';
   sortBy?: ProductSortBy;
   sortOrder?: SortOrder;
   all?: boolean;
   ids?: number[] | string;
+}
+
+export interface ProductStatusCounts {
+  active: number;
+  archived: number;
+}
+
+export interface ProductDeletionPreview {
+  productId: number;
+  reference: string;
+  name: string;
+  active: boolean;
+  salesCount: number;
+  purchasesCount: number;
+  facturesCount: number;
+  currentStock: number;
+  canHardDelete: boolean;
+  recommendedAction: 'DELETE' | 'ARCHIVE';
+}
+
+export interface DeleteProductResult {
+  id: number;
+  reference: string;
+  name: string;
+  action: 'DELETED' | 'ARCHIVED';
+  stockZeroedBy: number;
+  counts: {
+    salesCount: number;
+    purchasesCount: number;
+    facturesCount: number;
+  };
 }
 
 export interface ApiResponse<T> {

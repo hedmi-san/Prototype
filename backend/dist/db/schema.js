@@ -571,6 +571,7 @@ export async function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_stock_product_id ON stock(product_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_name_lower ON categories (LOWER(TRIM(name)));
     CREATE INDEX IF NOT EXISTS idx_products_category_id ON products(category_id);
+    CREATE INDEX IF NOT EXISTS idx_products_active ON products(active);
     CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
     CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand);
     CREATE INDEX IF NOT EXISTS idx_products_sale_price ON products(sale_price);

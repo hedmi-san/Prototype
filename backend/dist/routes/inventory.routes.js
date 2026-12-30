@@ -20,6 +20,7 @@ router.get('/stock', authenticate, async (req, res) => {
         COUNT(*) FILTER (WHERE s.physical_quantity > 0 AND s.physical_quantity <= p.min_stock_alert) as low_count,
         COUNT(*) FILTER (WHERE s.physical_quantity <= 0) as out_count
       ${baseWhere}
+      WHERE p.active = TRUE
     `;
         const countsRes = await query(countsSql);
         const countsRow = countsRes.rows[0] || {};
@@ -29,7 +30,7 @@ router.get('/stock', authenticate, async (req, res) => {
             low: Number(countsRow.low_count || 0),
             out: Number(countsRow.out_count || 0),
         };
-        const filteredWhereClauses = [];
+        const filteredWhereClauses = ['p.active = TRUE'];
         const filteredParams = [];
         const idsParam = req.query.ids?.trim();
         let hasExplicitIds = false;
@@ -169,7 +170,7 @@ router.get('/export/csv', authenticate, async (req, res) => {
       JOIN products p ON s.product_id = p.id
       LEFT JOIN categories c ON p.category_id = c.id
     `;
-        const whereClauses = [];
+        const whereClauses = ['p.active = TRUE'];
         const params = [];
         let hasExplicitIds = false;
         if (idsParam) {
@@ -345,6 +346,14 @@ router.post('/initial-receipt', authenticate, requireRole('ADMIN', 'MANAGER'), a
         return sendError(res, 'productId and positive quantity are required', 400);
     }
     try {
+        const prodCheck = await query('SELECT id, name, active FROM products WHERE id = $1', [productId]);
+        const prod = prodCheck.rows[0];
+        if (!prod) {
+            return sendError(res, `Produit introuvable avec l'id ${productId}`, 404);
+        }
+        if (!prod.active) {
+            return sendError(res, `Le produit "${prod.name}" est archivé. Restaurez-le avant d'ajouter du stock.`, 400);
+        }
         const result = await runTransaction(async (client) => {
             const stockRes = await client.query('SELECT * FROM stock WHERE product_id = $1 FOR UPDATE', [productId]);
             const stock = stockRes.rows[0];
@@ -374,6 +383,14 @@ router.post('/adjustments', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOU
         return sendError(res, 'productId and quantity adjustment are required', 400);
     }
     try {
+        const prodCheck = await query('SELECT id, name, active FROM products WHERE id = $1', [productId]);
+        const prod = prodCheck.rows[0];
+        if (!prod) {
+            return sendError(res, `Produit introuvable avec l'id ${productId}`, 404);
+        }
+        if (!prod.active) {
+            return sendError(res, `Le produit "${prod.name}" est archivé. Restaurez-le avant d'ajuster son stock.`, 400);
+        }
         const result = await runTransaction(async (client) => {
             const stockRes = await client.query('SELECT * FROM stock WHERE product_id = $1 FOR UPDATE', [productId]);
             const stock = stockRes.rows[0];
