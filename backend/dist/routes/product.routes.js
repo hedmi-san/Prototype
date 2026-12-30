@@ -474,10 +474,12 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res)
         const parsedSale = Number(salePrice);
         const parsedRetail = (retailPrice === undefined || retailPrice === null || retailPrice === '') ? 0 : Number(retailPrice);
         const parsedRepairer = (repairerPrice === undefined || repairerPrice === null || repairerPrice === '') ? 0 : Number(repairerPrice);
+        const validFacturePrice = facturePrice !== undefined && facturePrice !== null && facturePrice !== '' ? Number(facturePrice) : null;
         if (isNaN(parsedPurchase) || parsedPurchase < 0 ||
             isNaN(parsedSale) || parsedSale < 0 ||
             isNaN(parsedRetail) || parsedRetail < 0 ||
-            isNaN(parsedRepairer) || parsedRepairer < 0) {
+            isNaN(parsedRepairer) || parsedRepairer < 0 ||
+            (validFacturePrice !== null && (isNaN(validFacturePrice) || validFacturePrice < 0))) {
             return sendError(res, 'Prices must be valid non-negative numbers', 400);
         }
         const resolvedCategory = await resolveValidCategory(categoryId);
@@ -494,7 +496,6 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER'), async (req, res)
         const validBoxSize = Math.max(0, Number(boxSize) || 0);
         const validMinStockAlert = minStockAlert !== undefined ? Math.max(0, parseInt(minStockAlert, 10) || 0) : 1;
         const validTva = tva !== undefined ? Math.max(0, Number(tva) || 0) : 19.0;
-        const validFacturePrice = facturePrice !== undefined && facturePrice !== null && facturePrice !== '' ? Number(facturePrice) : null;
         const insertRes = await query(`
       INSERT INTO products (reference, name, brand, category_id, description, purchase_price, sale_price, retail_price, repairer_price, facture_price, min_stock_alert, unit, box_size, tva, active)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, TRUE)
@@ -594,10 +595,12 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
         const updatedRepairer = repairerPrice !== undefined
             ? (repairerPrice === null || repairerPrice === '' ? 0 : Number(repairerPrice))
             : Number(current.repairer_price ?? 0);
+        const updatedFacturePrice = facturePrice !== undefined ? (facturePrice !== null && facturePrice !== '' ? Number(facturePrice) : null) : (current.facture_price !== null && current.facture_price !== undefined ? Number(current.facture_price) : null);
         if (isNaN(updatedPurchase) || updatedPurchase < 0 ||
             isNaN(updatedSale) || updatedSale < 0 ||
             isNaN(updatedRetail) || updatedRetail < 0 ||
-            isNaN(updatedRepairer) || updatedRepairer < 0) {
+            isNaN(updatedRepairer) || updatedRepairer < 0 ||
+            (updatedFacturePrice !== null && (isNaN(updatedFacturePrice) || updatedFacturePrice < 0))) {
             return sendError(res, 'Prices must be valid non-negative numbers', 400);
         }
         const updatedAlert = minStockAlert !== undefined ? Math.max(0, parseInt(minStockAlert, 10) || 0) : current.min_stock_alert;
@@ -605,7 +608,6 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
         const updatedBoxSize = boxSize !== undefined ? Math.max(0, Number(boxSize) || 0) : current.box_size;
         const updatedTva = tva !== undefined ? Math.max(0, Number(tva) || 0) : Number(current.tva !== undefined && current.tva !== null ? current.tva : 19);
         const updatedActive = active !== undefined ? Boolean(active) : Boolean(current.active);
-        const updatedFacturePrice = facturePrice !== undefined ? (facturePrice !== null && facturePrice !== '' ? Number(facturePrice) : null) : (current.facture_price !== null && current.facture_price !== undefined ? Number(current.facture_price) : null);
         await query(`
       UPDATE products
       SET name = $1, brand = $2, category_id = $3, description = $4, purchase_price = $5, sale_price = $6,

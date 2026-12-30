@@ -185,13 +185,35 @@ const productForm = ref({
   salePrice: 0 as number | string,
   retailPrice: 0 as number | string,
   repairerPrice: 0 as number | string,
-  facturePrice: null as number | null,
+  facturePrice: null as number | string | null,
   unit: 'PIECE',
-  boxSize: 0,
-  minStockAlert: 1,
+  boxSize: 0 as number | string,
+  minStockAlert: 1 as number | string,
 });
 const saving = ref(false);
 const saveError = ref('');
+
+function getNonNegativeFieldError(val: number | string | null | undefined, isPrice = true): string {
+  if (val === '' || val === null || val === undefined) return '';
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 'Valeur numérique invalide';
+  if (num < 0) return isPrice ? 'Le prix ne peut pas être négatif' : 'La valeur ne peut pas être négative';
+  return '';
+}
+
+const formNumericErrors = computed(() => ({
+  purchasePrice: getNonNegativeFieldError(productForm.value.purchasePrice, true),
+  facturePrice: getNonNegativeFieldError(productForm.value.facturePrice, true),
+  salePrice: getNonNegativeFieldError(productForm.value.salePrice, true),
+  retailPrice: getNonNegativeFieldError(productForm.value.retailPrice, true),
+  repairerPrice: getNonNegativeFieldError(productForm.value.repairerPrice, true),
+  boxSize: getNonNegativeFieldError(productForm.value.boxSize, false),
+  minStockAlert: getNonNegativeFieldError(productForm.value.minStockAlert, false),
+}));
+
+const hasNumericFormErrors = computed(() =>
+  Object.values(formNumericErrors.value).some((msg) => Boolean(msg))
+);
 const exporting = ref(false);
 
 // Document Preview Modal State
@@ -536,9 +558,17 @@ function openEditModal(product: Product) {
 }
 
 async function handleSaveProduct() {
-  saving.value = true;
   saveError.value = '';
+  if (hasNumericFormErrors.value) {
+    saveError.value = 'Les prix et quantités doivent être des nombres positifs ou nuls.';
+    return;
+  }
+
+  saving.value = true;
   try {
+    const parseOrZero = (val: number | string | null | undefined) =>
+      val === '' || val === null || val === undefined ? 0 : Number(val);
+
     const payload = {
       reference: productForm.value.reference,
       name: productForm.value.name,
@@ -546,16 +576,16 @@ async function handleSaveProduct() {
         ? productForm.value.brand.trim()
         : (companyStore.profile.defaultBrand || ''),
       categoryId: productForm.value.categoryId ? Number(productForm.value.categoryId) : null,
-      purchasePrice: Math.max(0, Number(productForm.value.purchasePrice) || 0),
-      salePrice: Math.max(0, Number(productForm.value.salePrice) || 0),
-      retailPrice: Math.max(0, Number(productForm.value.retailPrice) || 0),
-      repairerPrice: Math.max(0, Number(productForm.value.repairerPrice) || 0),
+      purchasePrice: parseOrZero(productForm.value.purchasePrice),
+      salePrice: parseOrZero(productForm.value.salePrice),
+      retailPrice: parseOrZero(productForm.value.retailPrice),
+      repairerPrice: parseOrZero(productForm.value.repairerPrice),
       facturePrice: productForm.value.facturePrice !== null && String(productForm.value.facturePrice) !== ''
         ? Number(productForm.value.facturePrice)
         : null,
       unit: productForm.value.unit,
-      boxSize: Math.max(0, Number(productForm.value.boxSize) || 0),
-      minStockAlert: Math.max(0, Math.floor(Number(productForm.value.minStockAlert) || 0)),
+      boxSize: parseOrZero(productForm.value.boxSize),
+      minStockAlert: Math.floor(parseOrZero(productForm.value.minStockAlert)),
     };
     let savedProductId: number;
     if (editingProduct.value) {
@@ -1152,15 +1182,21 @@ async function handleSaveProduct() {
           <AppInput
             v-model="productForm.purchasePrice"
             type="number"
+            min="0"
+            step="any"
             label="Prix d'Achat (DA)"
             placeholder="0.00"
+            :error="formNumericErrors.purchasePrice"
             required
           />
           <AppInput
             v-model="productForm.facturePrice"
             type="number"
+            min="0"
+            step="any"
             label="Prix Facture (DA)"
-            :placeholder="productForm.purchasePrice ? String(Math.round(Number(productForm.purchasePrice) * 0.30 * 100) / 100) : '0.00'"
+            :placeholder="Number(productForm.purchasePrice) > 0 ? String(Math.round(Number(productForm.purchasePrice) * 0.30 * 100) / 100) : '0.00'"
+            :error="formNumericErrors.facturePrice"
             hint="Défaut: Prix d'Achat × 0.30"
           />
         </div>
@@ -1174,21 +1210,30 @@ async function handleSaveProduct() {
             <AppInput
               v-model="productForm.salePrice"
               type="number"
+              min="0"
+              step="any"
               label="Prix Gros"
               placeholder="0.00"
+              :error="formNumericErrors.salePrice"
               required
             />
             <AppInput
               v-model="productForm.retailPrice"
               type="number"
+              min="0"
+              step="any"
               label="Prix Détail"
               placeholder="0.00"
+              :error="formNumericErrors.retailPrice"
             />
             <AppInput
               v-model="productForm.repairerPrice"
               type="number"
+              min="0"
+              step="any"
               label="Prix Réparateur"
               placeholder="0.00"
+              :error="formNumericErrors.repairerPrice"
             />
           </div>
         </div>
@@ -1203,16 +1248,22 @@ async function handleSaveProduct() {
           <AppInput
             v-model="productForm.boxSize"
             type="number"
+            min="0"
+            step="1"
             label="Colisage (Pièces / Carton)"
             placeholder="0"
+            :error="formNumericErrors.boxSize"
             hint="0 si pièce vendue seule"
           />
         </div>
         <AppInput
           v-model="productForm.minStockAlert"
           type="number"
+          min="0"
+          step="1"
           label="Seuil d'Alerte Stock Min"
           placeholder="1"
+          :error="formNumericErrors.minStockAlert"
           hint="Seuil déclenchant l'alerte stock faible (défaut: 1)"
           required
         />

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+
 interface Props {
   modelValue?: string | number | null;
   label?: string;
@@ -8,6 +10,9 @@ interface Props {
   required?: boolean;
   error?: string;
   hint?: string;
+  min?: number | string;
+  max?: number | string;
+  step?: number | string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -20,6 +25,40 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string | number): void;
 }>();
+
+const isNonNegativeNumber = computed(
+  () =>
+    props.type === 'number' &&
+    props.min !== undefined &&
+    props.min !== '' &&
+    !Number.isNaN(Number(props.min)) &&
+    Number(props.min) >= 0
+);
+
+function onKeydown(event: KeyboardEvent) {
+  if (!isNonNegativeNumber.value || event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+  if (event.key === '-' || event.key === '+' || event.key === 'e' || event.key === 'E') {
+    event.preventDefault();
+  }
+}
+
+function onBeforeInput(event: Event) {
+  if (!isNonNegativeNumber.value) return;
+  const inputEvent = event as InputEvent;
+  if (typeof inputEvent.data === 'string' && /[-+eE]/.test(inputEvent.data)) {
+    event.preventDefault();
+  }
+}
+
+function onPaste(event: ClipboardEvent) {
+  if (!isNonNegativeNumber.value) return;
+  const pasted = event.clipboardData?.getData('text') ?? '';
+  if (/[-+eE]/.test(pasted)) {
+    event.preventDefault();
+  }
+}
 
 function onInput(event: Event) {
   const target = event.target as HTMLInputElement;
@@ -40,7 +79,13 @@ function onInput(event: Event) {
         :placeholder="placeholder"
         :disabled="disabled"
         :required="required"
+        :min="min"
+        :max="max"
+        :step="step"
         :class="['app-input', { 'has-error': !!error }]"
+        @keydown="onKeydown"
+        @beforeinput="onBeforeInput"
+        @paste="onPaste"
         @input="onInput"
       />
     </div>

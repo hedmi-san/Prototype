@@ -473,8 +473,8 @@ function handleClose() {
                 </div>
                 <div class="side-client-name">{{ conf.recordA.name }}</div>
                 <div class="side-details">
-                  <div>📞 {{ conf.recordA.phone || 'Non renseigné' }}</div>
-                  <div>📍 {{ conf.recordA.address || 'Non renseignée' }}</div>
+                  <div>{{ conf.recordA.phone || 'Non renseigné' }}</div>
+                  <div>{{ conf.recordA.address || 'Non renseignée' }}</div>
                   <div class="side-fiscal">RC: {{ conf.recordA.rc || '-' }} | Art: {{ conf.recordA.art || '-' }}</div>
                 </div>
               </div>
@@ -487,8 +487,8 @@ function handleClose() {
                 </div>
                 <div class="side-client-name">{{ conf.recordB.name }}</div>
                 <div class="side-details">
-                  <div>📞 {{ conf.recordB.phone || 'Non renseigné' }}</div>
-                  <div>📍 {{ conf.recordB.address || 'Non renseignée' }}</div>
+                  <div>{{ conf.recordB.phone || 'Non renseigné' }}</div>
+                  <div>{{ conf.recordB.address || 'Non renseignée' }}</div>
                   <div class="side-fiscal">RC: {{ conf.recordB.rc || '-' }} | Art: {{ conf.recordB.art || '-' }}</div>
                 </div>
               </div>
