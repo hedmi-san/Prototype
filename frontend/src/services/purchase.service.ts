@@ -88,8 +88,8 @@ export const purchaseService = {
     return response.data.data;
   },
 
-  async confirmOrder(id: number): Promise<Purchase> {
-    const response = await api.post<ApiResponse<Purchase>>(`/purchases/${id}/confirm`);
+  async confirmOrder(id: number, data?: PurchaseOrderDto): Promise<Purchase> {
+    const response = await api.post<ApiResponse<Purchase>>(`/purchases/${id}/confirm`, data || {});
     return response.data.data;
   },
 
@@ -120,5 +120,13 @@ export const purchaseService = {
     });
     const dateStr = new Date().toISOString().split('T')[0];
     downloadCsvResponse(response, `achats_${dateStr}.csv`);
+  },
+
+  async exportPurchaseCsv(id: number, purchaseNumber?: string): Promise<void> {
+    const response = await api.get(`/purchases/${id}/export/csv`, {
+      responseType: 'blob',
+    });
+    const safeNum = (purchaseNumber || String(id)).replace(/[^a-zA-Z0-9_-]/g, '');
+    downloadCsvResponse(response, `bon_achat_${safeNum}.csv`);
   },
 };

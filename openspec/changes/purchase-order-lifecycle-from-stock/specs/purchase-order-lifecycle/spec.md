@@ -31,11 +31,11 @@ The system SHALL allow `ADMIN`, `MANAGER`, and `ACCOUNTANT` users to edit a bon 
 - **THEN** the system rejects the request with HTTP 400
 
 ### Requirement: Confirming a Bon d'Achat
-The system SHALL allow `ADMIN`, `MANAGER`, and `ACCOUNTANT` users to confirm a `PENDING` bon (`POST /api/purchases/:id/confirm`), setting `status = 'CONFIRMED'` and `confirmed_at = NOW()`, without any stock, ledger, payment, or catalog-price effect.
+The system SHALL allow `ADMIN`, `MANAGER`, and `ACCOUNTANT` users to confirm a `PENDING` bon (`POST /api/purchases/:id/confirm`), optionally submitting reviewed supplier, notes, and lines in the same transaction, setting `status = 'CONFIRMED'` and `confirmed_at = NOW()`, without any stock, ledger, payment, or catalog-price effect.
 
-#### Scenario: Confirming an agreed order
-- **WHEN** a user confirms a `PENDING` bon with at least one line
-- **THEN** the system sets `status = 'CONFIRMED'`, records `confirmed_at`, and logs a `PURCHASE_ORDER_CONFIRMED` audit entry
+#### Scenario: Confirming an agreed order with reviewed prices
+- **WHEN** a user reviews a `PENDING` bon, removes overpriced lines, enters the supplier's quoted prices, and confirms the bon
+- **THEN** the system persists the reviewed lines and supplier prices, sets `status = 'CONFIRMED'`, records `confirmed_at`, logs a `PURCHASE_ORDER_CONFIRMED` audit entry, and leaves stock and catalog prices unchanged until reception
 
 #### Scenario: Rejecting confirmation from a non-pending state
 - **WHEN** a user confirms a bon whose status is `CONFIRMED`, `COMPLETED`, or `CANCELLED`
@@ -71,8 +71,8 @@ The system SHALL allow only `ADMIN` and `MANAGER` users to cancel a bon whose st
 - **WHEN** an `ACCOUNTANT` attempts to cancel a `PENDING` or `CONFIRMED` bon
 - **THEN** the system rejects the request with HTTP 403
 
-### Requirement: State-Aware Bon d'Achat Printing
-The system SHALL render the printable A4 Bon d'Achat according to the bon's status, always showing the company header, supplier details, `ACH-…` number, and date.
+### Requirement: State-Aware Bon d'Achat Printing and CSV Export
+The system SHALL render the printable A4 Bon d'Achat and provide single-bon CSV export (`GET /api/purchases/:id/export/csv`) according to the bon's status, always showing the company header, supplier details, `ACH-…` number, and date on the A4 document.
 
 #### Scenario: Printing a price request while pending
 - **WHEN** a user prints a `PENDING` bon
@@ -81,6 +81,10 @@ The system SHALL render the printable A4 Bon d'Achat according to the bon's stat
 #### Scenario: Printing a confirmed order
 - **WHEN** a user prints a `CONFIRMED` bon
 - **THEN** the document is titled "Bon d'Achat — Commande confirmée" and shows reference, designation, quantity, unit price, subtotal, and grand total, without paid / advance / remaining amounts
+
+#### Scenario: Exporting a pending or confirmed bon to CSV
+- **WHEN** a user chooses "Exporter CSV" from the Exporter menu on a `PENDING` bon
+- **THEN** the system downloads `demande_prix_<purchaseNumber>.csv` containing reference, designation, brand, unit, quantity, and a blank unit-price column; on a `CONFIRMED` bon it downloads `bon_achat_<purchaseNumber>.csv` including unit prices and subtotals
 
 #### Scenario: Printing after reception
 - **WHEN** a user prints a `COMPLETED` bon
@@ -91,11 +95,11 @@ The purchases list SHALL provide status tabs "En attente" (`PENDING`), "Confirm�
 
 #### Scenario: Actions on a pending bon
 - **WHEN** a user views a `PENDING` bon in the list
-- **THEN** the available actions are Modifier, Imprimer (Demande de prix), Confirmer, Réceptionner, and (for `ADMIN`/`MANAGER`) Annuler
+- **THEN** the available actions are Modifier, Exporter (dropdown with PDF / Imprimer and CSV), Confirmer (opening the price-comparison review screen), Réceptionner, and (for `ADMIN`/`MANAGER`) Annuler
 
 #### Scenario: Actions on a confirmed bon
 - **WHEN** a user views a `CONFIRMED` bon in the list
-- **THEN** the available actions are Réceptionner (primary), Modifier, Imprimer (Commande confirmée), and (for `ADMIN`/`MANAGER`) Annuler
+- **THEN** the available actions are Réceptionner (primary), Modifier, Exporter (dropdown with PDF / Imprimer and CSV), and (for `ADMIN`/`MANAGER`) Annuler
 
 #### Scenario: Payment filter excludes pre-reception bons
 - **WHEN** a user filters the purchases list by "Non payé (Crédit)"
@@ -106,7 +110,7 @@ The purchases list SHALL provide status tabs "En attente" (`PENDING`), "Confirm�
 - **THEN** the status column reads "En attente", "Confirmé", "Complété", or "Annulé" and the payment column reads "—" for pre-reception bons
 
 ### Requirement: Order and Reception Forms
-The frontend SHALL provide an order form (create and edit) and a reception form for bons, built on the existing purchase form. The order form SHALL require supplier selection (no automatic default supplier), allow adding/removing lines with quantity and unit price, and hide the payment section and per-line catalog price update checkbox. The reception form SHALL be pre-filled from the bon's current lines, supplier, and notes, and SHALL show the full payment section, BL reference, reception date, and per-line catalog price update checkbox.
+The frontend SHALL provide an order form (create and edit) and a reception form for bons, built on the existing purchase form. The order form SHALL require supplier selection (no automatic default supplier), display each product's last purchase price alongside the editable supplier offered price with a live price-difference indicator, allow adding/removing lines, and hide the payment section and per-line catalog price update checkbox. The reception form SHALL be pre-filled from the bon's current lines, supplier, and notes, and SHALL show the full payment section, BL reference, reception date, and per-line catalog price update checkbox.
 
 #### Scenario: Opening the reception form
 - **WHEN** a user clicks Réceptionner on a `CONFIRMED` bon

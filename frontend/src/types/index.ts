@@ -791,6 +791,10 @@ export interface PurchaseItem {
   productUnit?: string;
   productBoxSize?: number;
   currentProductPurchasePrice?: number;
+  lastPurchasePrice?: number;
+  lastPurchaseDate?: string | null;
+  lastSupplierName?: string | null;
+  hasPurchaseHistory?: boolean;
   quantity: number;
   unitPrice: number;
   subtotal: number;

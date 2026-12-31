@@ -77,27 +77,51 @@ async function fetchFullPurchaseById(id: number) {
     SELECT pi.id, pi.product_id, prod.name as product_name, prod.reference as product_reference,
            prod.brand as product_brand, prod.unit as product_unit, prod.box_size as product_box_size,
            prod.purchase_price as current_product_purchase_price,
+           lp.unit_price as last_purchase_price,
+           lp.purchase_date as last_purchase_date,
+           lp.supplier_name as last_supplier_name,
            pi.quantity, pi.unit_price, pi.subtotal, pi.update_product_price
     FROM purchase_items pi
     JOIN products prod ON pi.product_id = prod.id
+    LEFT JOIN LATERAL (
+      SELECT pi2.unit_price,
+             COALESCE(pu2.purchase_date, pu2.created_at) as purchase_date,
+             COALESCE(s2.name, pu2.supplier_name) as supplier_name
+      FROM purchase_items pi2
+      JOIN purchases pu2 ON pu2.id = pi2.purchase_id
+      LEFT JOIN suppliers s2 ON s2.id = pu2.supplier_id
+      WHERE pi2.product_id = pi.product_id
+        AND pu2.status = 'COMPLETED'
+        AND pu2.id != pi.purchase_id
+      ORDER BY COALESCE(pu2.purchase_date, pu2.created_at) DESC, pi2.id DESC
+      LIMIT 1
+    ) lp ON TRUE
     WHERE pi.purchase_id = $1
     ORDER BY pi.id ASC
   `, [p.id]);
 
-  const items = itemsRes.rows.map((i: any) => ({
-    id: i.id,
-    productId: i.product_id,
-    productName: i.product_name,
-    productReference: i.product_reference,
-    productBrand: i.product_brand || '',
-    productUnit: i.product_unit || 'PIECE',
-    productBoxSize: Number(i.product_box_size || 0),
-    currentProductPurchasePrice: Number(i.current_product_purchase_price || 0),
-    quantity: Number(i.quantity),
-    unitPrice: Number(i.unit_price),
-    subtotal: Number(i.subtotal),
-    updateProductPrice: Boolean(i.update_product_price),
-  }));
+  const items = itemsRes.rows.map((i: any) => {
+    const hasPurchaseHistory = i.last_purchase_price !== null && i.last_purchase_price !== undefined;
+    const currentCatalogPrice = Number(i.current_product_purchase_price || 0);
+    return {
+      id: i.id,
+      productId: i.product_id,
+      productName: i.product_name,
+      productReference: i.product_reference,
+      productBrand: i.product_brand || '',
+      productUnit: i.product_unit || 'PIECE',
+      productBoxSize: Number(i.product_box_size || 0),
+      currentProductPurchasePrice: currentCatalogPrice,
+      lastPurchasePrice: hasPurchaseHistory ? Number(i.last_purchase_price) : currentCatalogPrice,
+      lastPurchaseDate: i.last_purchase_date || null,
+      lastSupplierName: i.last_supplier_name || null,
+      hasPurchaseHistory,
+      quantity: Number(i.quantity),
+      unitPrice: Number(i.unit_price),
+      subtotal: Number(i.subtotal),
+      updateProductPrice: Boolean(i.update_product_price),
+    };
+  });
 
   return mapPurchaseRow(p, items);
 }
@@ -997,6 +1021,44 @@ router.post('/orders', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT
   }
 });
 
+// GET /api/purchases/:id/export/csv - Export single Bon d'Achat lines to CSV (state-aware: blank prices for PENDING)
+router.get('/:id/export/csv', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const fullPurchase = await fetchFullPurchaseById(id);
+    if (!fullPurchase) {
+      return sendError(res, `Bon d'achat introuvable avec l'id ${id}`, 404);
+    }
+
+    const isPending = fullPurchase.status === 'PENDING';
+    const columns: CsvColumn[] = isPending
+      ? [
+          { header: 'Référence', key: 'productReference' },
+          { header: 'Désignation', key: 'productName' },
+          { header: 'Marque', key: 'productBrand' },
+          { header: 'Unité', key: 'productUnit' },
+          { header: 'Quantité', key: 'quantity' },
+          { header: 'Prix Unitaire (DZD)', format: () => '' },
+        ]
+      : [
+          { header: 'Référence', key: 'productReference' },
+          { header: 'Désignation', key: 'productName' },
+          { header: 'Marque', key: 'productBrand' },
+          { header: 'Unité', key: 'productUnit' },
+          { header: 'Quantité', key: 'quantity' },
+          { header: 'Prix Unitaire (DZD)', key: 'unitPrice' },
+          { header: 'Sous-total (DZD)', key: 'subtotal' },
+        ];
+
+    const csv = generateCsv(columns, fullPurchase.items || []);
+    const safeNumber = String(fullPurchase.purchaseNumber || id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const prefix = isPending ? 'demande_prix' : 'bon_achat';
+    return sendCsv(res, `${prefix}_${safeNumber}.csv`, csv);
+  } catch (err: any) {
+    return sendError(res, err.message, 500);
+  }
+});
+
 // GET /api/purchases/:id - Single purchase details
 router.get('/:id', authenticate, async (req: AuthRequest, res) => {
   try {
@@ -1203,10 +1265,13 @@ router.put('/:id/order', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTA
   }
 });
 
-// POST /api/purchases/:id/confirm - Confirm a PENDING bon (sets CONFIRMED + confirmed_at, no stock/ledger effect)
+// POST /api/purchases/:id/confirm - Confirm a PENDING bon (optionally updating supplier/notes/items in the same transaction, sets CONFIRMED + confirmed_at, no stock/ledger effect)
 router.post('/:id/confirm', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
+    const { supplierId, notes, items } = req.body || {};
+    const hasInlineUpdates = items !== undefined || supplierId !== undefined || notes !== undefined;
+
     const existingRes = await query('SELECT id, status, purchase_number FROM purchases WHERE id = $1', [id]);
     const existing = existingRes.rows[0];
     if (!existing) {
@@ -1216,12 +1281,113 @@ router.post('/:id/confirm', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOU
       return sendError(res, "Seul un bon d'achat en attente peut être confirmé", 400);
     }
 
-    const purchaseNumber = await runTransaction(async (dbClient) => {
-      const lockRes = await dbClient.query('SELECT id, status, purchase_number FROM purchases WHERE id = $1 FOR UPDATE', [id]);
+    const txResult = await runTransaction(async (dbClient) => {
+      const lockRes = await dbClient.query('SELECT * FROM purchases WHERE id = $1 FOR UPDATE', [id]);
       const locked = lockRes.rows[0];
       if (!locked || locked.status !== 'PENDING') {
         throw new Error("Seul un bon d'achat en attente peut être confirmé");
       }
+
+      if (hasInlineUpdates) {
+        const targetSupplierId = supplierId !== undefined && supplierId !== null
+          ? Number(supplierId)
+          : Number(locked.supplier_id);
+        if (!targetSupplierId || isNaN(targetSupplierId) || targetSupplierId <= 0) {
+          throw new Error('Veuillez sélectionner un fournisseur actif');
+        }
+        const supRes = await dbClient.query(
+          'SELECT id, name, code, phone, active FROM suppliers WHERE id = $1',
+          [targetSupplierId]
+        );
+        const supplierRecord = supRes.rows[0];
+        if (!supplierRecord) {
+          throw new Error(`Fournisseur introuvable avec l'id ${targetSupplierId}`);
+        }
+        if (!supplierRecord.active) {
+          throw new Error(`Le fournisseur ${supplierRecord.name} est inactif`);
+        }
+
+        let totalAmount = Number(locked.total_amount || 0);
+        if (items !== undefined) {
+          if (!Array.isArray(items) || items.length === 0) {
+            throw new Error("Au moins un article est obligatoire pour confirmer le bon d'achat");
+          }
+
+          const uniqueProductIds = Array.from(
+            new Set(items.map((it: any) => Number(it.productId)).filter((pid) => !isNaN(pid) && pid > 0))
+          ).sort((a, b) => a - b);
+
+          if (uniqueProductIds.length === 0) {
+            throw new Error('Produits invalides dans la liste des articles');
+          }
+
+          const productMap = new Map<number, any>();
+          for (const pid of uniqueProductIds) {
+            const prodRes = await dbClient.query(
+              'SELECT id, name, reference, purchase_price, active FROM products WHERE id = $1',
+              [pid]
+            );
+            const prod = prodRes.rows[0];
+            if (!prod) {
+              throw new Error(`Produit introuvable avec l'identifiant ${pid}`);
+            }
+            if (!prod.active) {
+              throw new Error(`Le produit "${prod.name}" est archivé et ne peut pas être commandé.`);
+            }
+            productMap.set(pid, prod);
+          }
+
+          const normalizedLines: Array<{ productId: number; quantity: number; unitPrice: number; subtotal: number }> = [];
+          totalAmount = 0;
+
+          for (const item of items) {
+            const pid = Number(item.productId);
+            const prod = productMap.get(pid);
+            if (!prod) {
+              throw new Error(`Produit introuvable avec l'identifiant ${item.productId}`);
+            }
+            const qty = Number(item.quantity);
+            if (!Number.isInteger(qty) || qty <= 0) {
+              throw new Error(`Quantité invalide pour ${prod.name} : doit être un entier strictement positif`);
+            }
+            const unitPrice = item.unitPrice !== undefined && item.unitPrice !== null && item.unitPrice !== ''
+              ? Number(item.unitPrice)
+              : Number(prod.purchase_price || 0);
+            if (isNaN(unitPrice) || unitPrice < 0) {
+              throw new Error(`Prix unitaire invalide pour ${prod.name}`);
+            }
+            const subtotal = Math.round(qty * unitPrice * 100) / 100;
+            normalizedLines.push({ productId: pid, quantity: qty, unitPrice, subtotal });
+            totalAmount += subtotal;
+          }
+          totalAmount = Math.round(totalAmount * 100) / 100;
+
+          await dbClient.query('DELETE FROM purchase_items WHERE purchase_id = $1', [id]);
+          for (const line of normalizedLines) {
+            await dbClient.query(`
+              INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_price, subtotal, update_product_price)
+              VALUES ($1, $2, $3, $4, $5, FALSE)
+            `, [id, line.productId, line.quantity, line.unitPrice, line.subtotal]);
+          }
+        }
+
+        const cleanNotes = notes !== undefined ? (notes ? String(notes).trim() : null) : locked.notes;
+        await dbClient.query(`
+          UPDATE purchases
+          SET supplier_id = $1,
+              supplier_name = $2,
+              supplier_phone = $3,
+              notes = $4,
+              total_amount = $5,
+              status = 'CONFIRMED',
+              confirmed_at = NOW(),
+              updated_at = NOW()
+          WHERE id = $6
+        `, [targetSupplierId, supplierRecord.name, supplierRecord.phone || '', cleanNotes, totalAmount, id]);
+
+        return { purchaseNumber: locked.purchase_number, totalAmount };
+      }
+
       const lineCountRes = await dbClient.query('SELECT COUNT(*)::int AS cnt FROM purchase_items WHERE purchase_id = $1', [id]);
       if (Number(lineCountRes.rows[0]?.cnt || 0) <= 0) {
         throw new Error("Impossible de confirmer un bon d'achat sans article");
@@ -1233,7 +1399,7 @@ router.post('/:id/confirm', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOU
         WHERE id = $1
       `, [id]);
 
-      return locked.purchase_number;
+      return { purchaseNumber: locked.purchase_number, totalAmount: Number(locked.total_amount || 0) };
     });
 
     await logAudit(
@@ -1241,7 +1407,7 @@ router.post('/:id/confirm', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOU
       'PURCHASE_ORDER_CONFIRMED',
       'PURCHASE',
       id,
-      `Confirmation de la commande ${purchaseNumber}`
+      `Confirmation de la commande ${txResult.purchaseNumber} (Total convenu: ${txResult.totalAmount} DZD)`
     );
 
     const fullPurchase = await fetchFullPurchaseById(id);

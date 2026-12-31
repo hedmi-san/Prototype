@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { Purchase, PurchaseStatus, PurchaseStatusCounts } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
@@ -53,6 +53,63 @@ const showCancelConfirm = ref(false);
 const showDeleteConfirm = ref(false);
 const actionLoading = ref(false);
 
+// Per-row Export dropdown state (teleported to body so table overflow never clips it)
+const openExportMenuPurchase = ref<Purchase | null>(null);
+const exportMenuStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' });
+const exportingRowId = ref<number | null>(null);
+
+function closeExportMenu() {
+  openExportMenuPurchase.value = null;
+}
+
+function toggleRowExportMenu(pur: Purchase, event: MouseEvent) {
+  if (openExportMenuPurchase.value?.id === pur.id) {
+    closeExportMenu();
+    return;
+  }
+  const btn = event.currentTarget as HTMLElement | null;
+  if (btn) {
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = 195;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top = spaceBelow < 110 ? Math.max(8, rect.top - 92) : rect.bottom + 4;
+    exportMenuStyle.value = { top: `${top}px`, left: `${left}px` };
+  }
+  openExportMenuPurchase.value = pur;
+}
+
+function onGlobalClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null;
+  if (!target?.closest('.row-export-trigger') && !target?.closest('.row-export-popover')) {
+    closeExportMenu();
+  }
+}
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    closeExportMenu();
+  }
+}
+
+async function handleExportRowCsv(pur: Purchase) {
+  closeExportMenu();
+  exportingRowId.value = pur.id;
+  errorBanner.value = '';
+  try {
+    await purchaseService.exportPurchaseCsv(pur.id, pur.purchaseNumber);
+  } catch (err: any) {
+    errorBanner.value = err.response?.data?.message || err.message || "Erreur lors de l'exportation CSV du bon d'achat";
+  } finally {
+    exportingRowId.value = null;
+  }
+}
+
+function handleExportRowPdf(pur: Purchase) {
+  closeExportMenu();
+  openPrintOrder(pur);
+}
+
 const canCancelOrDelete = computed(() => authStore.role === 'ADMIN' || authStore.role === 'MANAGER');
 const showPaymentFilter = computed(() => statusFilter.value === '' || statusFilter.value === 'COMPLETED');
 
@@ -70,10 +127,21 @@ function applyInitialStatusFromQuery() {
 }
 
 onMounted(() => {
+  document.addEventListener('click', onGlobalClick);
+  document.addEventListener('keydown', onGlobalKeydown);
+  window.addEventListener('scroll', closeExportMenu, true);
+  window.addEventListener('resize', closeExportMenu);
   applyInitialStatusFromQuery();
   if (!activeRange.value) {
     fetchPurchases();
   }
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onGlobalClick);
+  document.removeEventListener('keydown', onGlobalKeydown);
+  window.removeEventListener('scroll', closeExportMenu, true);
+  window.removeEventListener('resize', closeExportMenu);
 });
 
 watch(statusFilter, (newStatus) => {
@@ -389,8 +457,18 @@ function statusBadgeLabel(pur: Purchase): string {
               <!-- PENDING actions -->
               <template v-if="pur.status === 'PENDING'">
                 <AppButton size="sm" variant="secondary" @click="router.push(`/purchases/${pur.id}/order`)">Modifier</AppButton>
-                <AppButton size="sm" variant="ghost" @click="openPrintOrder(pur)">Imprimer</AppButton>
-                <AppButton size="sm" variant="secondary" @click="requestConfirmOrder(pur)">Confirmer</AppButton>
+                <button
+                  type="button"
+                  class="row-export-trigger"
+                  :disabled="exportingRowId === pur.id"
+                  @click.stop="toggleRowExportMenu(pur, $event)"
+                >
+                  <span>Exporter</span>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+                <AppButton size="sm" variant="primary" @click="router.push(`/purchases/${pur.id}/order?intent=confirm`)">Confirmer</AppButton>
                 <AppButton size="sm" variant="ghost" @click="router.push(`/purchases/${pur.id}/receive`)">Réceptionner</AppButton>
                 <AppButton
                   v-if="canCancelOrDelete"
@@ -407,7 +485,17 @@ function statusBadgeLabel(pur: Purchase): string {
               <template v-else-if="pur.status === 'CONFIRMED'">
                 <AppButton size="sm" variant="primary" @click="router.push(`/purchases/${pur.id}/receive`)">Réceptionner</AppButton>
                 <AppButton size="sm" variant="secondary" @click="router.push(`/purchases/${pur.id}/order`)">Modifier</AppButton>
-                <AppButton size="sm" variant="ghost" @click="openPrintOrder(pur)">Imprimer</AppButton>
+                <button
+                  type="button"
+                  class="row-export-trigger"
+                  :disabled="exportingRowId === pur.id"
+                  @click.stop="toggleRowExportMenu(pur, $event)"
+                >
+                  <span>Exporter</span>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
                 <AppButton
                   v-if="canCancelOrDelete"
                   size="sm"
@@ -526,6 +614,41 @@ function statusBadgeLabel(pur: Purchase): string {
     <PurchaseEditModal v-model="showEditModal" :purchase="selectedPurchase" @saved="fetchPurchases" />
     <PurchaseOrderDocument v-model="showPurchaseOrderDoc" :purchase="selectedPurchase" />
     <ReceptionSlipDocument v-model="showReceptionSlipDoc" :purchase="selectedPurchase" />
+
+    <!-- Teleported Row Export Dropdown (PDF / CSV) -->
+    <Teleport to="body">
+      <div
+        v-if="openExportMenuPurchase"
+        class="row-export-popover"
+        :style="{ top: exportMenuStyle.top, left: exportMenuStyle.left }"
+      >
+        <button
+          type="button"
+          class="row-export-option"
+          @click="handleExportRowPdf(openExportMenuPurchase)"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="16" y1="13" x2="8" y2="13" />
+            <line x1="16" y1="17" x2="8" y2="17" />
+          </svg>
+          <span>Exporter PDF / Imprimer</span>
+        </button>
+        <button
+          type="button"
+          class="row-export-option"
+          @click="handleExportRowCsv(openExportMenuPurchase)"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Exporter CSV</span>
+        </button>
+      </div>
+    </Teleport>
 
     <ConfirmDialog
       v-model="showConfirmOrderDialog"
@@ -761,6 +884,34 @@ function statusBadgeLabel(pur: Purchase): string {
   color: #dc2626 !important;
 }
 
+.row-export-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #171717;
+  background: #ffffff;
+  border: 1px solid #d4d4d4;
+  border-radius: 6px;
+  cursor: pointer;
+  vertical-align: middle;
+  margin: 0 2px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.row-export-trigger:hover:not(:disabled) {
+  background: #f5f5f5;
+  border-color: #a3a3a3;
+}
+
+.row-export-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .detail-body {
   display: flex;
   flex-direction: column;
@@ -784,5 +935,52 @@ function statusBadgeLabel(pur: Purchase): string {
   font-size: 14px;
   padding-top: 8px;
   border-top: 1px solid #e5e5e5;
+}
+</style>
+
+<style>
+.row-export-popover {
+  position: fixed;
+  z-index: 99999;
+  min-width: 195px;
+  background: #ffffff;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12), 0 4px 6px rgba(0, 0, 0, 0.05);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.row-export-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #171717;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.row-export-option:hover {
+  background: #f5f5f5;
+  color: #2563eb;
+}
+
+.row-export-option svg {
+  color: #737373;
+  flex-shrink: 0;
+}
+
+.row-export-option:hover svg {
+  color: #2563eb;
 }
 </style>

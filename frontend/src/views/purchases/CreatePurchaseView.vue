@@ -8,7 +8,7 @@ import { inventoryService } from '../../services/operations.service';
 import { purchaseService } from '../../services/purchase.service';
 import { supplierService } from '../../services/supplier.service';
 import type { Product, Stock, Supplier, Purchase } from '../../types';
-import { formatCurrency } from '../../utils/formatters';
+import { formatCurrency, formatDateTime } from '../../utils/formatters';
 import AppButton from '../../components/common/AppButton.vue';
 import AppProductCombobox from '../../components/common/AppProductCombobox.vue';
 import AppSupplierCombobox from '../../components/common/AppSupplierCombobox.vue';
@@ -32,6 +32,8 @@ const isOrderMode = computed(() => mode.value === 'order');
 const isEditOrderMode = computed(() => mode.value === 'order' && Boolean(purchaseId.value));
 const isReceiveMode = computed(() => mode.value === 'receive' && Boolean(purchaseId.value));
 const isDirectMode = computed(() => mode.value === 'direct');
+const isConfirmIntent = computed(() => isEditOrderMode.value && route.query.intent === 'confirm');
+const canConfirmOrder = computed(() => isEditOrderMode.value && loadedPurchase.value?.status === 'PENDING');
 
 const loadedPurchase = ref<Purchase | null>(null);
 const seededFromStockSelection = ref(false);
@@ -78,6 +80,10 @@ interface PurchaseLine {
   fallbackLabel: string;
   quantity: number;
   unitPrice: number;
+  lastPurchasePrice: number;
+  lastPurchaseDate: string | null;
+  lastSupplierName: string | null;
+  hasPurchaseHistory: boolean;
   catalogPurchasePrice: number;
   catalogSalePrice: number;
   updateProductPrice: boolean;
@@ -92,6 +98,10 @@ function createLine(initial?: Partial<PurchaseLine>): PurchaseLine {
     fallbackLabel: '',
     quantity: 1,
     unitPrice: 0,
+    lastPurchasePrice: 0,
+    lastPurchaseDate: null,
+    lastSupplierName: null,
+    hasPurchaseHistory: false,
     catalogPurchasePrice: 0,
     catalogSalePrice: 0,
     updateProductPrice: false,
@@ -104,6 +114,9 @@ const lineItems = ref<PurchaseLine[]>([createLine()]);
 
 const pageTitle = computed(() => {
   if (isEditOrderMode.value) {
+    if (isConfirmIntent.value && loadedPurchase.value?.status === 'PENDING') {
+      return `Comparer & Confirmer ${loadedPurchase.value?.purchaseNumber || "Bon d'Achat"}`.trim();
+    }
     return `Modifier Bon d'Achat ${loadedPurchase.value?.purchaseNumber || ''}`.trim();
   }
   if (isOrderMode.value) {
@@ -117,6 +130,9 @@ const pageTitle = computed(() => {
 
 const pageSubtitle = computed(() => {
   if (isEditOrderMode.value) {
+    if (loadedPurchase.value?.status === 'PENDING') {
+      return "Comparez les prix proposés par le fournisseur avec votre dernier prix d'achat, retirez les articles trop chers puis confirmez la commande";
+    }
     return 'Ajustez le fournisseur, les quantités et les prix convenus sans impacter le stock ni le compte fournisseur';
   }
   if (isOrderMode.value) {
@@ -225,6 +241,7 @@ async function initForm() {
           fallbackLabel: `[${snap.reference}] ${snap.name}${snap.brand ? ` (${snap.brand})` : ''}`,
           quantity: 1,
           unitPrice: Number(snap.purchasePrice || 0),
+          lastPurchasePrice: Number(snap.purchasePrice || 0),
           catalogPurchasePrice: Number(snap.purchasePrice || 0),
           catalogSalePrice: Number(snap.salePrice || 0),
         })
@@ -274,6 +291,9 @@ async function initForm() {
               const catalogPurchasePrice = Number(
                 item.currentProductPurchasePrice ?? catProd?.purchasePrice ?? item.unitPrice ?? 0
               );
+              const lastPurchasePrice = Number(
+                item.lastPurchasePrice ?? catalogPurchasePrice
+              );
               const catalogSalePrice = Number(catProd?.salePrice ?? 0);
               const unitPrice = Number(item.unitPrice ?? 0);
               const priceChanged = Math.abs(unitPrice - catalogPurchasePrice) > 0.001;
@@ -282,6 +302,10 @@ async function initForm() {
                 fallbackLabel: `[${item.productReference}] ${item.productName}${item.productBrand ? ` (${item.productBrand})` : ''}`,
                 quantity: Number(item.quantity || 1),
                 unitPrice,
+                lastPurchasePrice,
+                lastPurchaseDate: item.lastPurchaseDate ?? null,
+                lastSupplierName: item.lastSupplierName ?? null,
+                hasPurchaseHistory: Boolean(item.hasPurchaseHistory),
                 catalogPurchasePrice,
                 catalogSalePrice,
                 updateProductPrice: isReceiveMode.value ? priceChanged : false,
@@ -352,11 +376,39 @@ function onProductSelect(line: PurchaseLine, product: Product | null) {
     line.productId = product.id;
     line.fallbackLabel = `[${product.reference}] ${product.name}${product.brand ? ` (${product.brand})` : ''}`;
     line.catalogPurchasePrice = Number(product.purchasePrice || 0);
+    line.lastPurchasePrice = Number(product.purchasePrice || 0);
+    line.lastPurchaseDate = null;
+    line.lastSupplierName = null;
+    line.hasPurchaseHistory = false;
     line.catalogSalePrice = Number(product.salePrice || 0);
     line.unitPrice = Number(product.purchasePrice || 0);
     line.updateProductPrice = false;
     line.userTouchedCheckbox = false;
   }
+}
+
+function getLastPriceTooltip(line: PurchaseLine): string {
+  if (!line.productId) return '';
+  if (line.hasPurchaseHistory) {
+    const supPart = line.lastSupplierName ? ` chez ${line.lastSupplierName}` : '';
+    const datePart = line.lastPurchaseDate ? ` le ${formatDateTime(line.lastPurchaseDate, false)}` : '';
+    return `Dernier achat réceptionné${supPart}${datePart}`;
+  }
+  return "Prix d'achat actuel du catalogue (aucun achat réceptionné précédent)";
+}
+
+function getPriceComparison(line: PurchaseLine): {
+  status: 'higher' | 'lower' | 'same';
+  diff: number;
+  pct: number | null;
+} {
+  const refPrice = Number(line.lastPurchasePrice || 0);
+  const offered = Number(line.unitPrice || 0);
+  const diff = Math.round((offered - refPrice) * 100) / 100;
+  const pct = refPrice > 0 ? Math.round((diff / refPrice) * 1000) / 10 : null;
+  if (diff > 0.001) return { status: 'higher', diff, pct };
+  if (diff < -0.001) return { status: 'lower', diff, pct };
+  return { status: 'same', diff: 0, pct: 0 };
 }
 
 function onUnitPriceInput(line: PurchaseLine) {
@@ -384,7 +436,7 @@ function removeLine(idx: number) {
   }
 }
 
-async function submitPurchase() {
+async function submitPurchase(confirmNow = false) {
   errorMessage.value = '';
   const validLines = lineItems.value.filter((l) => l.productId && l.quantity > 0);
   if (validLines.length === 0) {
@@ -418,8 +470,13 @@ async function submitPurchase() {
       };
 
       if (isEditOrderMode.value && purchaseId.value) {
-        const updated = await purchaseService.updateOrder(purchaseId.value, orderPayload);
-        router.push({ path: '/purchases', query: { status: updated.status || 'PENDING' } });
+        if (confirmNow === true && loadedPurchase.value?.status === 'PENDING') {
+          await purchaseService.confirmOrder(purchaseId.value, orderPayload);
+          router.push({ path: '/purchases', query: { status: 'CONFIRMED' } });
+        } else {
+          const updated = await purchaseService.updateOrder(purchaseId.value, orderPayload);
+          router.push({ path: '/purchases', query: { status: updated.status || 'PENDING' } });
+        }
       } else {
         await purchaseService.createOrder(orderPayload);
         if (seededFromStockSelection.value) {
@@ -530,6 +587,12 @@ function resetForNewPurchase() {
     <template v-else>
       <div v-if="errorMessage" class="error-banner">{{ errorMessage }}</div>
 
+      <div v-if="canConfirmOrder" class="confirm-guide-banner">
+        <strong>Comparaison des prix fournisseur :</strong> comparez chaque prix offert avec votre dernier prix d'achat.
+        Retirez (<strong>×</strong>) les articles trop chers pour les commander chez un autre fournisseur, renseignez les prix retenus, puis confirmez la commande.
+        Le prix d'achat catalogue sera mis à jour à la réception afin de préserver la valorisation du stock existant.
+      </div>
+
       <div :class="['purchase-layout', { 'order-layout': isOrderMode }]">
         <!-- Left: Supplier & Items -->
         <div class="main-col">
@@ -600,8 +663,9 @@ function resetForNewPurchase() {
                   <tr>
                     <th style="min-width: 240px;">Produit</th>
                     <th style="width: 90px;">Quantité</th>
-                    <th style="width: 165px;">
-                      {{ isOrderMode ? "Prix d'Achat Indicatif (DA)" : "Prix d'Achat Unit. (DA)" }}
+                    <th style="width: 145px;">Dernier Prix d'Achat</th>
+                    <th style="width: 185px;">
+                      {{ isOrderMode ? 'Prix Offert / Fourn. (DA)' : "Prix d'Achat Unit. (DA)" }}
                     </th>
                     <th v-if="!isOrderMode" style="width: 175px;">MàJ Prix Catalogue</th>
                     <th class="text-right" style="width: 135px;">Sous-total</th>
@@ -628,6 +692,15 @@ function resetForNewPurchase() {
                       />
                     </td>
                     <td>
+                      <div v-if="line.productId" class="last-price-cell" :title="getLastPriceTooltip(line)">
+                        <span class="font-mono font-bold">{{ formatCurrency(line.lastPurchasePrice) }}</span>
+                        <span class="last-price-source">
+                          {{ line.hasPurchaseHistory ? (line.lastSupplierName || 'Dernier achat') : 'Prix catalogue' }}
+                        </span>
+                      </div>
+                      <span v-else class="text-muted">—</span>
+                    </td>
+                    <td>
                       <input
                         v-model.number="line.unitPrice"
                         type="number"
@@ -636,17 +709,39 @@ function resetForNewPurchase() {
                         class="num-input"
                         @input="onUnitPriceInput(line)"
                       />
-                      <template v-if="!isOrderMode">
-                        <div v-if="hasPriceChanged(line)" class="delta-pill font-mono">
-                          {{ formatCurrency(line.catalogPurchasePrice) }} → {{ formatCurrency(line.unitPrice) }}
-                        </div>
-                        <div
-                          v-if="line.productId && line.catalogSalePrice > 0 && line.unitPrice >= line.catalogSalePrice"
-                          class="margin-warn"
+                      <div v-if="line.productId" class="price-cmp-wrap">
+                        <span
+                          v-if="getPriceComparison(line).status === 'higher'"
+                          class="cmp-pill cmp-higher font-mono"
+                          title="Plus cher que le dernier prix d'achat — vous pouvez retirer cet article (×)"
                         >
-                          Attention : coût ≥ prix de vente gros ({{ formatCurrency(line.catalogSalePrice) }})
-                        </div>
-                      </template>
+                          +{{ formatCurrency(getPriceComparison(line).diff) }}
+                          <template v-if="getPriceComparison(line).pct !== null">
+                            (+{{ getPriceComparison(line).pct }}%)
+                          </template>
+                          ↑
+                        </span>
+                        <span
+                          v-else-if="getPriceComparison(line).status === 'lower'"
+                          class="cmp-pill cmp-lower font-mono"
+                          title="Moins cher que le dernier prix d'achat"
+                        >
+                          {{ formatCurrency(getPriceComparison(line).diff) }}
+                          <template v-if="getPriceComparison(line).pct !== null">
+                            ({{ getPriceComparison(line).pct }}%)
+                          </template>
+                          ↓
+                        </span>
+                        <span v-else class="cmp-pill cmp-same">
+                          = Identique
+                        </span>
+                      </div>
+                      <div
+                        v-if="!isOrderMode && line.productId && line.catalogSalePrice > 0 && line.unitPrice >= line.catalogSalePrice"
+                        class="margin-warn"
+                      >
+                        Attention : coût ≥ prix de vente gros ({{ formatCurrency(line.catalogSalePrice) }})
+                      </div>
                     </td>
                     <td v-if="!isOrderMode">
                       <label
@@ -671,7 +766,7 @@ function resetForNewPurchase() {
                         type="button"
                         class="remove-btn"
                         :disabled="lineItems.length <= 1"
-                        title="Retirer la ligne"
+                        :title="lineItems.length <= 1 ? 'Pour retirer le dernier article, annulez le bon' : 'Retirer cet article du bon'"
                         @click="removeLine(idx)"
                       >
                         ×
@@ -690,11 +785,30 @@ function resetForNewPurchase() {
               </div>
               <div class="order-footer-actions">
                 <AppButton variant="secondary" @click="handleBack">Annuler</AppButton>
+                <template v-if="canConfirmOrder">
+                  <AppButton
+                    variant="secondary"
+                    :loading="submitting"
+                    :disabled="loading"
+                    @click="submitPurchase(false)"
+                  >
+                    Enregistrer (Rester en attente)
+                  </AppButton>
+                  <AppButton
+                    variant="primary"
+                    :loading="submitting"
+                    :disabled="loading"
+                    @click="submitPurchase(true)"
+                  >
+                    Enregistrer &amp; Confirmer la commande
+                  </AppButton>
+                </template>
                 <AppButton
+                  v-else
                   variant="primary"
                   :loading="submitting"
                   :disabled="loading"
-                  @click="submitPurchase"
+                  @click="submitPurchase(false)"
                 >
                   {{ isEditOrderMode ? 'Enregistrer les modifications' : "Enregistrer le Bon d'Achat (En attente)" }}
                 </AppButton>
@@ -800,7 +914,7 @@ function resetForNewPurchase() {
               class="submit-btn"
               :loading="submitting"
               :disabled="loading"
-              @click="submitPurchase"
+              @click="submitPurchase(false)"
             >
               {{ isReceiveMode ? 'Valider la Réception & Entrer en Stock' : "Valider l'Achat & Entrer en Stock" }}
             </AppButton>
@@ -857,6 +971,64 @@ function resetForNewPurchase() {
   padding: 12px 14px;
   border-radius: 8px;
   font-size: 13.5px;
+}
+
+.confirm-guide-banner {
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+  padding: 11px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.last-price-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  cursor: help;
+}
+
+.last-price-source {
+  font-size: 11px;
+  color: #737373;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.price-cmp-wrap {
+  margin-top: 4px;
+}
+
+.cmp-pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.cmp-higher {
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.cmp-lower {
+  color: #15803d;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+
+.cmp-same {
+  color: #737373;
+  background: #f5f5f5;
+  border: 1px solid #e5e5e5;
+  font-weight: 500;
 }
 
 .success-card {
