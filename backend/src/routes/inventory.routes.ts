@@ -113,8 +113,20 @@ router.get('/stock', authenticate, async (req: AuthRequest, res) => {
              p.retail_price as product_retail_price, p.repairer_price as product_repairer_price,
              p.purchase_price, p.sale_price, p.retail_price, p.repairer_price,
              (GREATEST(s.physical_quantity, 0) * p.purchase_price) as total_valuation,
-             p.min_stock_alert, s.updated_at
+             p.min_stock_alert, s.updated_at,
+             COALESCE(oo.pending_qty, 0) as on_order_pending,
+             COALESCE(oo.confirmed_qty, 0) as on_order_confirmed,
+             COALESCE(oo.pending_qty, 0) + COALESCE(oo.confirmed_qty, 0) as on_order_quantity
       ${baseWhere}
+      LEFT JOIN (
+        SELECT pi.product_id,
+               SUM(CASE WHEN pu.status = 'PENDING' THEN pi.quantity ELSE 0 END) as pending_qty,
+               SUM(CASE WHEN pu.status = 'CONFIRMED' THEN pi.quantity ELSE 0 END) as confirmed_qty
+        FROM purchase_items pi
+        JOIN purchases pu ON pu.id = pi.purchase_id
+        WHERE pu.status IN ('PENDING', 'CONFIRMED')
+        GROUP BY pi.product_id
+      ) oo ON oo.product_id = s.product_id
       ${filteredWhereSql}
       ORDER BY p.name ASC
       LIMIT $${limitParamIdx} OFFSET $${offsetParamIdx}
@@ -146,6 +158,9 @@ router.get('/stock', authenticate, async (req: AuthRequest, res) => {
       repairerPrice: Number(row.repairer_price ?? 0),
       totalValuation: Number(row.total_valuation),
       minStockAlert: Number(row.min_stock_alert),
+      onOrderQuantity: Number(row.on_order_quantity || 0),
+      onOrderPending: Number(row.on_order_pending || 0),
+      onOrderConfirmed: Number(row.on_order_confirmed || 0),
       updatedAt: row.updated_at,
     }));
 

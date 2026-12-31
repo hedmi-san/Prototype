@@ -265,9 +265,9 @@ router.get('/:id', authenticate, async (req: AuthRequest, res: Response) => {
         COUNT(p.id) as purchases_count,
         COALESCE(SUM(p.total_amount), 0) as total_purchased,
         COALESCE(SUM(p.paid_amount), 0) as total_paid,
-        COUNT(CASE WHEN p.payment_status IN ('UNPAID', 'PARTIALLY_PAID') AND p.status != 'CANCELLED' THEN 1 END) as open_purchases_count
+        COUNT(CASE WHEN p.payment_status IN ('UNPAID', 'PARTIALLY_PAID') AND p.status = 'COMPLETED' THEN 1 END) as open_purchases_count
       FROM purchases p
-      WHERE p.supplier_id = $1 AND p.status != 'CANCELLED'
+      WHERE p.supplier_id = $1 AND p.status = 'COMPLETED'
     `, [id]);
 
     const stats = statsRes.rows[0];
@@ -636,27 +636,33 @@ router.get('/:id/purchases', authenticate, async (req: AuthRequest, res: Respons
     const purchasesRes = await query(`
       SELECT p.id, p.purchase_number, p.supplier_invoice_number,
              p.total_amount, p.paid_amount, p.advance_deducted, p.payment_status, p.status,
-             p.notes, COALESCE(p.purchase_date, p.created_at) as purchase_date, p.created_at
+             p.notes, COALESCE(p.purchase_date, p.created_at) as purchase_date,
+             p.confirmed_at, p.received_at, p.created_at
       FROM purchases p
       WHERE ${whereSql}
       ORDER BY COALESCE(p.purchase_date, p.created_at) DESC, p.id DESC
       LIMIT $${limitIdx} OFFSET $${offsetIdx}
     `, selectParams);
 
-    const items = purchasesRes.rows.map((p) => ({
-      id: p.id,
-      purchaseNumber: p.purchase_number,
-      supplierInvoiceNumber: p.supplier_invoice_number || '',
-      totalAmount: Number(p.total_amount),
-      paidAmount: Number(p.paid_amount || 0),
-      advanceDeducted: Number(p.advance_deducted || 0),
-      remainingAmount: Math.max(0, Number(p.total_amount) - Number(p.paid_amount || 0)),
-      paymentStatus: p.payment_status || (Number(p.paid_amount) >= Number(p.total_amount) ? 'PAID' : 'UNPAID'),
-      status: p.status,
-      notes: p.notes || '',
-      purchaseDate: p.purchase_date,
-      createdAt: p.created_at,
-    }));
+    const items = purchasesRes.rows.map((p) => {
+      const isPreReception = p.status === 'PENDING' || p.status === 'CONFIRMED';
+      return {
+        id: p.id,
+        purchaseNumber: p.purchase_number,
+        supplierInvoiceNumber: p.supplier_invoice_number || '',
+        totalAmount: Number(p.total_amount),
+        paidAmount: Number(p.paid_amount || 0),
+        advanceDeducted: Number(p.advance_deducted || 0),
+        remainingAmount: isPreReception ? 0 : Math.max(0, Number(p.total_amount) - Number(p.paid_amount || 0)),
+        paymentStatus: p.payment_status || (isPreReception ? 'NOT_DUE' : (Number(p.paid_amount) >= Number(p.total_amount) ? 'PAID' : 'UNPAID')),
+        status: p.status,
+        notes: p.notes || '',
+        purchaseDate: p.purchase_date,
+        confirmedAt: p.confirmed_at || null,
+        receivedAt: p.received_at || null,
+        createdAt: p.created_at,
+      };
+    });
 
     return sendSuccess(res, {
       items,

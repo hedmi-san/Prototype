@@ -3,8 +3,10 @@ import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useProductStore } from '../../stores/product.store';
 import { useSupplierStore } from '../../stores/supplier.store';
+import { useStockSelectionStore } from '../../stores/stockSelection.store';
 import { inventoryService } from '../../services/operations.service';
 import { purchaseService } from '../../services/purchase.service';
+import { supplierService } from '../../services/supplier.service';
 import type { Product, Stock, Supplier, Purchase } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
 import AppButton from '../../components/common/AppButton.vue';
@@ -18,6 +20,22 @@ const route = useRoute();
 const router = useRouter();
 const productStore = useProductStore();
 const supplierStore = useSupplierStore();
+const stockSelectionStore = useStockSelectionStore();
+
+const mode = computed<'direct' | 'order' | 'receive'>(() => {
+  const m = route.meta.mode as string | undefined;
+  if (m === 'order' || m === 'receive') return m;
+  return 'direct';
+});
+const purchaseId = computed<number | null>(() => (route.params.id ? Number(route.params.id) : null));
+const isOrderMode = computed(() => mode.value === 'order');
+const isEditOrderMode = computed(() => mode.value === 'order' && Boolean(purchaseId.value));
+const isReceiveMode = computed(() => mode.value === 'receive' && Boolean(purchaseId.value));
+const isDirectMode = computed(() => mode.value === 'direct');
+
+const loadedPurchase = ref<Purchase | null>(null);
+const seededFromStockSelection = ref(false);
+const blockedOrderError = ref('');
 
 const storeStock = ref<Stock[]>([]);
 const loading = ref(true);
@@ -57,6 +75,7 @@ const showReceptionSlipDoc = ref(false);
 interface PurchaseLine {
   _uid: string;
   productId: number | null;
+  fallbackLabel: string;
   quantity: number;
   unitPrice: number;
   catalogPurchasePrice: number;
@@ -70,6 +89,7 @@ function createLine(initial?: Partial<PurchaseLine>): PurchaseLine {
   return {
     _uid: `pur_line_${++uidCounter}_${Date.now()}`,
     productId: null,
+    fallbackLabel: '',
     quantity: 1,
     unitPrice: 0,
     catalogPurchasePrice: 0,
@@ -81,6 +101,47 @@ function createLine(initial?: Partial<PurchaseLine>): PurchaseLine {
 }
 
 const lineItems = ref<PurchaseLine[]>([createLine()]);
+
+const pageTitle = computed(() => {
+  if (isEditOrderMode.value) {
+    return `Modifier Bon d'Achat ${loadedPurchase.value?.purchaseNumber || ''}`.trim();
+  }
+  if (isOrderMode.value) {
+    return "Nouveau Bon d'Achat (En attente)";
+  }
+  if (isReceiveMode.value) {
+    return `Réceptionner Bon d'Achat ${loadedPurchase.value?.purchaseNumber || ''}`.trim();
+  }
+  return 'Nouvel Achat / Réception de Stock';
+});
+
+const pageSubtitle = computed(() => {
+  if (isEditOrderMode.value) {
+    return 'Ajustez le fournisseur, les quantités et les prix convenus sans impacter le stock ni le compte fournisseur';
+  }
+  if (isOrderMode.value) {
+    return "Demande de prix / commande fournisseur : aucun impact sur le stock ni le compte fournisseur avant réception";
+  }
+  if (isReceiveMode.value) {
+    return "Confirmez les quantités réellement livrées, les prix d'achat et le règlement pour entrer la marchandise en stock";
+  }
+  return "Approvisionnement fournisseur, entrée en stock immédiate et mise à jour sélective des prix d'achat";
+});
+
+const backButtonLabel = computed(() => {
+  if (isOrderMode.value && !isEditOrderMode.value && seededFromStockSelection.value) {
+    return '← Retour au stock';
+  }
+  return '← Retour aux achats';
+});
+
+function handleBack() {
+  if (isOrderMode.value && !isEditOrderMode.value && seededFromStockSelection.value) {
+    router.push('/inventory');
+    return;
+  }
+  router.push('/purchases');
+}
 
 const isDefaultSupplier = computed(() => Boolean(selectedSupplierObj.value?.isDefault));
 
@@ -118,34 +179,147 @@ const computedRemainingDebt = computed(() => {
   return Math.max(0, Math.round((netAfterAdvance.value - computedCashToPay.value) * 100) / 100);
 });
 
-onMounted(async () => {
-  loading.value = true;
+async function hydrateSupplierById(supId: number | null) {
+  if (!supId) {
+    selectedSupplierId.value = null;
+    selectedSupplierObj.value = null;
+    return;
+  }
+  selectedSupplierId.value = supId;
+  const cached = supplierStore.getSupplierById(supId);
+  if (cached) {
+    selectedSupplierObj.value = cached;
+    return;
+  }
   try {
-    const [, , stockRes] = await Promise.all([
+    selectedSupplierObj.value = await supplierService.getSupplierById(supId);
+  } catch {
+    selectedSupplierObj.value = null;
+  }
+}
+
+async function initForm() {
+  loading.value = true;
+  errorMessage.value = '';
+  blockedOrderError.value = '';
+  createdPurchase.value = null;
+  loadedPurchase.value = null;
+  seededFromStockSelection.value = false;
+  supplierInvoiceNumber.value = '';
+  notes.value = '';
+  purchaseDate.value = getLocalDefaultDateTime();
+  paymentCondition.value = 'FULL_CASH';
+  downpaymentAmount.value = 0;
+  paymentMethod.value = 'CASH';
+  useAdvanceCredit.value = true;
+
+  // For order creation from stock selection, seed lines immediately from snapshots (handles 100+ items without refetching stock)
+  if (isOrderMode.value && !isEditOrderMode.value) {
+    selectedSupplierId.value = null;
+    selectedSupplierObj.value = null;
+    if (stockSelectionStore.products.length > 0) {
+      seededFromStockSelection.value = true;
+      lineItems.value = stockSelectionStore.products.map((snap) =>
+        createLine({
+          productId: snap.productId,
+          fallbackLabel: `[${snap.reference}] ${snap.name}${snap.brand ? ` (${snap.brand})` : ''}`,
+          quantity: 1,
+          unitPrice: Number(snap.purchasePrice || 0),
+          catalogPurchasePrice: Number(snap.purchasePrice || 0),
+          catalogSalePrice: Number(snap.salePrice || 0),
+        })
+      );
+    } else {
+      lineItems.value = [createLine()];
+    }
+  } else {
+    lineItems.value = [createLine()];
+  }
+
+  try {
+    const loaders: Promise<any>[] = [
       productStore.fetchProducts(),
       supplierStore.fetchSuppliers({ limit: 500, activeOnly: true }),
-      inventoryService.getStock({ limit: 500 }),
-    ]);
-    storeStock.value = stockRes.items;
-
-    const querySupId = route.query.supplierId ? Number(route.query.supplierId) : null;
-    if (querySupId) {
-      const found = supplierStore.getSupplierById(querySupId);
-      if (found) {
-        selectedSupplierId.value = found.id;
-        selectedSupplierObj.value = found;
-      } else {
-        selectedSupplierId.value = querySupId;
-      }
-    } else if (supplierStore.suppliers.length > 0) {
-      const defSup = supplierStore.suppliers.find((s) => s.isDefault) || supplierStore.suppliers[0];
-      selectedSupplierId.value = defSup.id;
-      selectedSupplierObj.value = defSup;
+    ];
+    if (!isOrderMode.value) {
+      loaders.push(
+        inventoryService.getStock({ limit: 500 }).then((stockRes) => {
+          storeStock.value = stockRes.items;
+        })
+      );
     }
+
+    if (isEditOrderMode.value || isReceiveMode.value) {
+      const targetId = purchaseId.value!;
+      const [fetchedPurchase] = await Promise.all([
+        purchaseService.getPurchaseById(targetId),
+        ...loaders,
+      ]);
+      loadedPurchase.value = fetchedPurchase;
+
+      if (fetchedPurchase.status !== 'PENDING' && fetchedPurchase.status !== 'CONFIRMED') {
+        blockedOrderError.value =
+          fetchedPurchase.status === 'COMPLETED'
+            ? `Le bon d'achat ${fetchedPurchase.purchaseNumber} a déjà été réceptionné.`
+            : `Le bon d'achat ${fetchedPurchase.purchaseNumber} est annulé.`;
+        return;
+      }
+
+      await hydrateSupplierById(fetchedPurchase.supplierId ?? null);
+      notes.value = fetchedPurchase.notes || '';
+      lineItems.value =
+        fetchedPurchase.items && fetchedPurchase.items.length > 0
+          ? fetchedPurchase.items.map((item) => {
+              const catProd = productStore.getProductById(item.productId);
+              const catalogPurchasePrice = Number(
+                item.currentProductPurchasePrice ?? catProd?.purchasePrice ?? item.unitPrice ?? 0
+              );
+              const catalogSalePrice = Number(catProd?.salePrice ?? 0);
+              const unitPrice = Number(item.unitPrice ?? 0);
+              const priceChanged = Math.abs(unitPrice - catalogPurchasePrice) > 0.001;
+              return createLine({
+                productId: item.productId,
+                fallbackLabel: `[${item.productReference}] ${item.productName}${item.productBrand ? ` (${item.productBrand})` : ''}`,
+                quantity: Number(item.quantity || 1),
+                unitPrice,
+                catalogPurchasePrice,
+                catalogSalePrice,
+                updateProductPrice: isReceiveMode.value ? priceChanged : false,
+              });
+            })
+          : [createLine()];
+      return;
+    }
+
+    await Promise.all(loaders);
+
+    if (isDirectMode.value) {
+      const querySupId = route.query.supplierId ? Number(route.query.supplierId) : null;
+      if (querySupId) {
+        await hydrateSupplierById(querySupId);
+      } else if (supplierStore.suppliers.length > 0) {
+        const defSup = supplierStore.suppliers.find((s) => s.isDefault) || supplierStore.suppliers[0];
+        selectedSupplierId.value = defSup.id;
+        selectedSupplierObj.value = defSup;
+      }
+    }
+  } catch (err: any) {
+    errorMessage.value = err.response?.data?.message || err.message || "Erreur lors du chargement du bon d'achat";
   } finally {
     loading.value = false;
   }
+}
+
+onMounted(() => {
+  initForm();
 });
+
+watch(
+  () => route.fullPath,
+  () => {
+    initForm();
+  }
+);
 
 watch(isDefaultSupplier, (isDef) => {
   if (isDef) {
@@ -176,6 +350,7 @@ function onNewSupplierCreated(sup: Supplier) {
 function onProductSelect(line: PurchaseLine, product: Product | null) {
   if (product) {
     line.productId = product.id;
+    line.fallbackLabel = `[${product.reference}] ${product.name}${product.brand ? ` (${product.brand})` : ''}`;
     line.catalogPurchasePrice = Number(product.purchasePrice || 0);
     line.catalogSalePrice = Number(product.salePrice || 0);
     line.unitPrice = Number(product.purchasePrice || 0);
@@ -224,6 +399,42 @@ async function submitPurchase() {
     }
   }
 
+  if (isOrderMode.value) {
+    if (!selectedSupplierId.value) {
+      errorMessage.value = "Veuillez sélectionner un fournisseur pour créer le bon d'achat.";
+      return;
+    }
+
+    submitting.value = true;
+    try {
+      const orderPayload = {
+        supplierId: Number(selectedSupplierId.value),
+        notes: notes.value.trim() || undefined,
+        items: validLines.map((l) => ({
+          productId: Number(l.productId),
+          quantity: Number(l.quantity),
+          unitPrice: Number(l.unitPrice),
+        })),
+      };
+
+      if (isEditOrderMode.value && purchaseId.value) {
+        const updated = await purchaseService.updateOrder(purchaseId.value, orderPayload);
+        router.push({ path: '/purchases', query: { status: updated.status || 'PENDING' } });
+      } else {
+        await purchaseService.createOrder(orderPayload);
+        if (seededFromStockSelection.value) {
+          stockSelectionStore.clear();
+        }
+        router.push({ path: '/purchases', query: { status: 'PENDING' } });
+      }
+    } catch (err: any) {
+      errorMessage.value = err.response?.data?.message || err.message || "Erreur lors de l'enregistrement du bon d'achat";
+    } finally {
+      submitting.value = false;
+    }
+    return;
+  }
+
   submitting.value = true;
   try {
     const payload = {
@@ -246,7 +457,10 @@ async function submitPurchase() {
       })),
     };
 
-    const saved = await purchaseService.createPurchase(payload);
+    const saved =
+      isReceiveMode.value && purchaseId.value
+        ? await purchaseService.receivePurchase(purchaseId.value, payload)
+        : await purchaseService.createPurchase(payload);
     createdPurchase.value = saved;
 
     // Refresh product catalog & supplier store so updated prices/balances reflect immediately
@@ -276,17 +490,27 @@ function resetForNewPurchase() {
   <div class="create-purchase-view">
     <div class="view-header">
       <div>
-        <button class="back-btn" @click="router.push('/purchases')">← Retour aux achats</button>
-        <h1 class="view-title">Nouvel Achat / Réception de Stock</h1>
-        <p class="view-subtitle">Approvisionnement fournisseur, entrée en stock immédiate et mise à jour sélective des prix d'achat</p>
+        <button class="back-btn" @click="handleBack">{{ backButtonLabel }}</button>
+        <h1 class="view-title">{{ pageTitle }}</h1>
+        <p class="view-subtitle">{{ pageSubtitle }}</p>
+      </div>
+    </div>
+
+    <!-- Blocked state (trying to edit/receive an already completed/cancelled bon) -->
+    <div v-if="blockedOrderError" class="error-banner">
+      {{ blockedOrderError }}
+      <div style="margin-top: 10px;">
+        <AppButton size="sm" variant="secondary" @click="router.push('/purchases')">Retour aux achats</AppButton>
       </div>
     </div>
 
     <!-- Post-Save Confirmation Banner with Immediate Print Actions -->
-    <div v-if="createdPurchase" class="success-card">
+    <div v-else-if="createdPurchase" class="success-card">
       <div class="success-head">
         <div>
-          <span class="success-pill">Achat Enregistré & Stock Incrémenté</span>
+          <span class="success-pill">
+            {{ isReceiveMode ? 'Bon Réceptionné & Stock Incrémenté' : 'Achat Enregistré & Stock Incrémenté' }}
+          </span>
           <h2 class="success-title font-mono">{{ createdPurchase.purchaseNumber }}</h2>
           <p class="success-meta">
             Fournisseur : <strong>{{ createdPurchase.supplierName }}</strong> —
@@ -297,8 +521,8 @@ function resetForNewPurchase() {
         <div class="success-actions">
           <AppButton variant="secondary" @click="showPurchaseOrderDoc = true">Imprimer Bon d'Achat</AppButton>
           <AppButton variant="secondary" @click="showReceptionSlipDoc = true">Imprimer Bon de Réception</AppButton>
-          <AppButton variant="primary" @click="resetForNewPurchase">+ Enregistrer un autre achat</AppButton>
-          <AppButton variant="ghost" @click="router.push('/purchases')">Voir l'historique</AppButton>
+          <AppButton v-if="isDirectMode" variant="primary" @click="resetForNewPurchase">+ Enregistrer un autre achat</AppButton>
+          <AppButton :variant="isDirectMode ? 'ghost' : 'primary'" @click="router.push('/purchases')">Voir l'historique</AppButton>
         </div>
       </div>
     </div>
@@ -306,13 +530,15 @@ function resetForNewPurchase() {
     <template v-else>
       <div v-if="errorMessage" class="error-banner">{{ errorMessage }}</div>
 
-      <div class="purchase-layout">
+      <div :class="['purchase-layout', { 'order-layout': isOrderMode }]">
         <!-- Left: Supplier & Items -->
         <div class="main-col">
           <!-- Supplier & Metadata Card -->
           <div class="card">
             <div class="card-header">
-              <h3 class="card-title">1. Fournisseur & Référence Livraison</h3>
+              <h3 class="card-title">
+                {{ isOrderMode ? '1. Fournisseur & Observations' : '1. Fournisseur & Référence Livraison' }}
+              </h3>
               <AppButton size="sm" variant="ghost" @click="showNewSupplierModal = true">+ Nouveau Fournisseur</AppButton>
             </div>
 
@@ -321,32 +547,40 @@ function resetForNewPurchase() {
                 <label class="form-label">Fournisseur *</label>
                 <AppSupplierCombobox
                   v-model="selectedSupplierId"
-                  :auto-select-default="true"
+                  :auto-select-default="isDirectMode"
+                  :required="true"
                   @select="onSupplierSelect"
                 />
-                <span v-if="isDefaultSupplier" class="info-hint">
+                <span v-if="!isOrderMode && isDefaultSupplier" class="info-hint">
                   Fournisseur Divers / Comptant : règlement comptant intégral obligatoire (aucun crédit ni avance).
                 </span>
               </div>
 
-              <div class="form-group">
-                <label class="form-label">Réf. BL / Facture Fournisseur (Optionnel)</label>
-                <input
-                  v-model="supplierInvoiceNumber"
-                  type="text"
-                  class="form-input"
-                  placeholder="Ex: BL-2026-412"
-                />
-              </div>
+              <template v-if="!isOrderMode">
+                <div class="form-group">
+                  <label class="form-label">Réf. BL / Facture Fournisseur (Optionnel)</label>
+                  <input
+                    v-model="supplierInvoiceNumber"
+                    type="text"
+                    class="form-input"
+                    placeholder="Ex: BL-2026-412"
+                  />
+                </div>
 
-              <div class="form-group">
-                <label class="form-label">Date d'Achat / Réception</label>
-                <input v-model="purchaseDate" type="datetime-local" class="form-input" />
-              </div>
+                <div class="form-group">
+                  <label class="form-label">Date d'Achat / Réception</label>
+                  <input v-model="purchaseDate" type="datetime-local" class="form-input" />
+                </div>
+              </template>
 
               <div class="form-group span-2">
                 <label class="form-label">Notes / Observations (Optionnel)</label>
-                <input v-model="notes" type="text" class="form-input" placeholder="Ex: Livraison complète, colis vérifiés..." />
+                <input
+                  v-model="notes"
+                  type="text"
+                  class="form-input"
+                  :placeholder="isOrderMode ? 'Ex: Demande de prix, délai souhaité...' : 'Ex: Livraison complète, colis vérifiés...'"
+                />
               </div>
             </div>
           </div>
@@ -354,7 +588,9 @@ function resetForNewPurchase() {
           <!-- Line Items Card -->
           <div class="card">
             <div class="card-header">
-              <h3 class="card-title">2. Articles Achetés & Prix d'Achat</h3>
+              <h3 class="card-title">
+                {{ isOrderMode ? `2. Articles à Commander (${lineItems.length})` : "2. Articles Achetés & Prix d'Achat" }}
+              </h3>
               <AppButton size="sm" variant="secondary" @click="addLine">+ Ajouter une ligne</AppButton>
             </div>
 
@@ -364,8 +600,10 @@ function resetForNewPurchase() {
                   <tr>
                     <th style="min-width: 240px;">Produit</th>
                     <th style="width: 90px;">Quantité</th>
-                    <th style="width: 165px;">Prix d'Achat Unit. (DA)</th>
-                    <th style="width: 175px;">MàJ Prix Catalogue</th>
+                    <th style="width: 165px;">
+                      {{ isOrderMode ? "Prix d'Achat Indicatif (DA)" : "Prix d'Achat Unit. (DA)" }}
+                    </th>
+                    <th v-if="!isOrderMode" style="width: 175px;">MàJ Prix Catalogue</th>
                     <th class="text-right" style="width: 135px;">Sous-total</th>
                     <th style="width: 40px;"></th>
                   </tr>
@@ -376,6 +614,7 @@ function resetForNewPurchase() {
                       <AppProductCombobox
                         v-model="line.productId"
                         :stock-list="storeStock"
+                        :fallback-label="line.fallbackLabel"
                         @select="(p) => onProductSelect(line, p)"
                       />
                     </td>
@@ -397,17 +636,19 @@ function resetForNewPurchase() {
                         class="num-input"
                         @input="onUnitPriceInput(line)"
                       />
-                      <div v-if="hasPriceChanged(line)" class="delta-pill font-mono">
-                        {{ formatCurrency(line.catalogPurchasePrice) }} → {{ formatCurrency(line.unitPrice) }}
-                      </div>
-                      <div
-                        v-if="line.productId && line.catalogSalePrice > 0 && line.unitPrice >= line.catalogSalePrice"
-                        class="margin-warn"
-                      >
-                        Attention : coût ≥ prix de vente gros ({{ formatCurrency(line.catalogSalePrice) }})
-                      </div>
+                      <template v-if="!isOrderMode">
+                        <div v-if="hasPriceChanged(line)" class="delta-pill font-mono">
+                          {{ formatCurrency(line.catalogPurchasePrice) }} → {{ formatCurrency(line.unitPrice) }}
+                        </div>
+                        <div
+                          v-if="line.productId && line.catalogSalePrice > 0 && line.unitPrice >= line.catalogSalePrice"
+                          class="margin-warn"
+                        >
+                          Attention : coût ≥ prix de vente gros ({{ formatCurrency(line.catalogSalePrice) }})
+                        </div>
+                      </template>
                     </td>
-                    <td>
+                    <td v-if="!isOrderMode">
                       <label
                         class="checkbox-line"
                         :class="{ muted: !hasPriceChanged(line) }"
@@ -440,11 +681,30 @@ function resetForNewPurchase() {
                 </tbody>
               </table>
             </div>
+
+            <!-- Order Mode Footer Summary & Submit -->
+            <div v-if="isOrderMode" class="order-footer-bar">
+              <div class="order-footer-total">
+                <span class="text-muted">Total indicatif (hors réception) :</span>
+                <strong class="font-mono order-total-value">{{ formatCurrency(grandTotal) }}</strong>
+              </div>
+              <div class="order-footer-actions">
+                <AppButton variant="secondary" @click="handleBack">Annuler</AppButton>
+                <AppButton
+                  variant="primary"
+                  :loading="submitting"
+                  :disabled="loading"
+                  @click="submitPurchase"
+                >
+                  {{ isEditOrderMode ? 'Enregistrer les modifications' : "Enregistrer le Bon d'Achat (En attente)" }}
+                </AppButton>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- Right: Payment & Summary Sidebar -->
-        <aside class="summary-col">
+        <!-- Right: Payment & Summary Sidebar (Direct & Receive modes only) -->
+        <aside v-if="!isOrderMode" class="summary-col">
           <div class="card sticky-card">
             <h3 class="card-title">3. Règlement & Validation</h3>
 
@@ -542,7 +802,7 @@ function resetForNewPurchase() {
               :disabled="loading"
               @click="submitPurchase"
             >
-              Valider l'Achat & Entrer en Stock
+              {{ isReceiveMode ? 'Valider la Réception & Entrer en Stock' : "Valider l'Achat & Entrer en Stock" }}
             </AppButton>
           </div>
         </aside>
@@ -648,6 +908,38 @@ function resetForNewPurchase() {
   grid-template-columns: 1fr 350px;
   gap: 18px;
   align-items: start;
+}
+
+.purchase-layout.order-layout {
+  grid-template-columns: 1fr;
+}
+
+.order-footer-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e5e5e5;
+}
+
+.order-footer-total {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.order-total-value {
+  font-size: 18px;
+  color: #171717;
+}
+
+.order-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .main-col {

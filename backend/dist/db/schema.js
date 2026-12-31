@@ -323,6 +323,8 @@ export async function initSchema() {
       status VARCHAR(50) NOT NULL DEFAULT 'COMPLETED',
       notes TEXT,
       purchase_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      confirmed_at TIMESTAMPTZ DEFAULT NULL,
+      received_at TIMESTAMPTZ DEFAULT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -503,6 +505,11 @@ export async function initSchema() {
     SET unit_purchase_price = p.purchase_price
     FROM products p
     WHERE si.product_id = p.id AND si.unit_purchase_price IS NULL;
+    ALTER TABLE purchases ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ DEFAULT NULL;
+    ALTER TABLE purchases ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ DEFAULT NULL;
+    UPDATE purchases
+    SET received_at = COALESCE(purchase_date, created_at)
+    WHERE status = 'COMPLETED' AND received_at IS NULL;
   `);
     // Drop non-negative check constraint on stock.physical_quantity to allow negative stock on POS sales/edits
     await query(`

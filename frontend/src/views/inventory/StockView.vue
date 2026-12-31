@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { useAuthStore } from '../../stores/auth.store';
 import { useProductStore } from '../../stores/product.store';
 import { useCategoryStore } from '../../stores/category.store';
+import { useStockSelectionStore } from '../../stores/stockSelection.store';
 import { inventoryService } from '../../services/operations.service';
 import type { Stock, StockStatusCounts, Product } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/formatters';
@@ -16,9 +18,11 @@ import AppProductCombobox from '../../components/common/AppProductCombobox.vue';
 import ProductDocumentModal from '../../components/products/ProductDocumentModal.vue';
 import ProductImportModal from '../../components/products/ProductImportModal.vue';
 
+const router = useRouter();
 const authStore = useAuthStore();
 const productStore = useProductStore();
 const categoryStore = useCategoryStore();
+const stockSelectionStore = useStockSelectionStore();
 
 const stockList = ref<Stock[]>([]);
 const loading = ref(true);
@@ -26,8 +30,9 @@ const searchQuery = ref('');
 const selectedCategory = ref('');
 const statusFilter = ref<'all' | 'normal' | 'low' | 'out'>('all');
 
-// Selection state
-const selectedStockIds = ref<Set<number>>(new Set());
+const canCreatePurchaseOrder = computed(() =>
+  authStore.role === 'ADMIN' || authStore.role === 'MANAGER' || authStore.role === 'ACCOUNTANT'
+);
 
 // Dropdown menus state
 const showHeaderExportMenu = ref(false);
@@ -89,16 +94,16 @@ function onImportSuccess() {
 }
 
 // Computed selection helpers
-const selectedCount = computed(() => selectedStockIds.value.size);
+const selectedCount = computed(() => stockSelectionStore.count);
 
 const isAllCurrentPageSelected = computed(() => {
   if (!stockList.value.length) return false;
-  return stockList.value.every((s) => selectedStockIds.value.has(s.id));
+  return stockList.value.every((s) => stockSelectionStore.has(s.id));
 });
 
 const isSomeCurrentPageSelected = computed(() => {
   if (!stockList.value.length) return false;
-  const count = stockList.value.filter((s) => selectedStockIds.value.has(s.id)).length;
+  const count = stockList.value.filter((s) => stockSelectionStore.has(s.id)).length;
   return count > 0 && count < stockList.value.length;
 });
 
@@ -177,29 +182,26 @@ async function fetchStock() {
 }
 
 // Selection handlers
-function toggleSelectStock(id: number) {
-  const next = new Set(selectedStockIds.value);
-  if (next.has(id)) {
-    next.delete(id);
-  } else {
-    next.add(id);
-  }
-  selectedStockIds.value = next;
+function toggleSelectStock(stock: Stock) {
+  stockSelectionStore.toggle(stock);
 }
 
 function toggleSelectAllCurrentPage() {
-  const next = new Set(selectedStockIds.value);
   if (isAllCurrentPageSelected.value) {
-    stockList.value.forEach((s) => next.delete(s.id));
+    stockSelectionStore.deselectMany(stockList.value.map((s) => s.id));
   } else {
-    stockList.value.forEach((s) => next.add(s.id));
+    stockSelectionStore.selectMany(stockList.value);
   }
-  selectedStockIds.value = next;
 }
 
 function clearSelection() {
-  selectedStockIds.value = new Set();
+  stockSelectionStore.clear();
   closeDropdowns();
+}
+
+function createOrderFromSelection() {
+  closeDropdowns();
+  router.push('/purchases/orders/new');
 }
 
 function mapStockToProduct(s: Stock): Product {
@@ -227,8 +229,8 @@ function mapStockToProduct(s: Stock): Product {
 async function getTargetProductsForAction(
   scope: 'all' | 'selection',
 ): Promise<{ items: Product[]; scopeText: string }> {
-  if (scope === 'selection' && selectedStockIds.value.size > 0) {
-    const selectedIds = Array.from(selectedStockIds.value);
+  if (scope === 'selection' && stockSelectionStore.count > 0) {
+    const selectedIds = stockSelectionStore.ids;
     const res = await inventoryService.getStock({
       ids: selectedIds,
       limit: selectedIds.length,
@@ -272,9 +274,9 @@ async function handleOpenDocument(type: 'price_list' | 'catalog', scope: 'all' |
 async function handleExportCsv(scope: 'all' | 'selection') {
   exporting.value = true;
   try {
-    if (scope === 'selection' && selectedStockIds.value.size > 0) {
+    if (scope === 'selection' && stockSelectionStore.count > 0) {
       await inventoryService.exportStockCsv({
-        ids: Array.from(selectedStockIds.value),
+        ids: stockSelectionStore.ids,
       });
     } else {
       await inventoryService.exportStockCsv({
@@ -486,6 +488,20 @@ async function handleSaveReceipt() {
       </div>
 
       <div class="selection-controls">
+        <button
+          v-if="canCreatePurchaseOrder"
+          type="button"
+          class="selection-primary-btn"
+          @click="createOrderFromSelection"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <path d="M16 10a4 4 0 0 1-8 0" />
+          </svg>
+          <span>Créer un Bon d'Achat ({{ selectedCount }})</span>
+        </button>
+
         <div class="dropdown-container">
           <button
             type="button"
@@ -647,14 +663,14 @@ async function handleSaveReceipt() {
         <tr
           v-for="stock in stockList"
           :key="stock.id"
-          :class="{ 'row-selected': selectedStockIds.has(stock.id) }"
+          :class="{ 'row-selected': stockSelectionStore.has(stock.id) }"
         >
           <td class="col-checkbox">
             <input
               type="checkbox"
               class="custom-checkbox"
-              :checked="selectedStockIds.has(stock.id)"
-              @change="toggleSelectStock(stock.id)"
+              :checked="stockSelectionStore.has(stock.id)"
+              @change="toggleSelectStock(stock)"
             />
           </td>
           <td class="font-mono font-bold">{{ stock.productReference }}</td>
@@ -667,6 +683,13 @@ async function handleSaveReceipt() {
           <td>
             <div class="font-mono font-bold" :class="{ 'text-danger': stock.physicalQuantity < 0 }">
               {{ formatNumber(stock.physicalQuantity) }}
+            </div>
+            <div
+              v-if="(stock.onOrderQuantity || 0) > 0"
+              class="on-order-pill font-mono"
+              :title="`En attente : ${formatNumber(stock.onOrderPending || 0)} · Confirmé : ${formatNumber(stock.onOrderConfirmed || 0)}`"
+            >
+              +{{ formatNumber(stock.onOrderQuantity || 0) }} en commande
             </div>
           </td>
           <td class="font-mono">
@@ -1029,6 +1052,40 @@ async function handleSaveReceipt() {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.selection-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid #3b82f6;
+  background-color: #2563eb;
+  color: #ffffff;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.selection-primary-btn:hover {
+  background-color: #1d4ed8;
+  border-color: #60a5fa;
+}
+
+.on-order-pill {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 9999px;
+  cursor: help;
 }
 
 .selection-actions-btn {

@@ -85,7 +85,25 @@ const router = createRouter({
           path: 'purchases/new',
           name: 'create-purchase',
           component: () => import('../views/purchases/CreatePurchaseView.vue'),
-          meta: { title: 'Nouvel Achat / Réception' },
+          meta: { title: 'Nouvel Achat / Réception', mode: 'direct' },
+        },
+        {
+          path: 'purchases/orders/new',
+          name: 'create-purchase-order',
+          component: () => import('../views/purchases/CreatePurchaseView.vue'),
+          meta: { title: "Nouveau Bon d'Achat", mode: 'order' },
+        },
+        {
+          path: 'purchases/:id/order',
+          name: 'edit-purchase-order',
+          component: () => import('../views/purchases/CreatePurchaseView.vue'),
+          meta: { title: "Modifier Bon d'Achat", mode: 'order' },
+        },
+        {
+          path: 'purchases/:id/receive',
+          name: 'receive-purchase',
+          component: () => import('../views/purchases/CreatePurchaseView.vue'),
+          meta: { title: "Réceptionner Bon d'Achat", mode: 'receive' },
         },
         {
           path: 'suppliers',

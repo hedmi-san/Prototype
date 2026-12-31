@@ -1,9 +1,10 @@
 import api from './api';
-import type { ApiResponse, Purchase, PaginationParams } from '../types';
+import type { ApiResponse, Purchase, PurchaseStatusCounts, PaginationParams } from '../types';
 import { downloadCsvResponse } from '../utils/export';
 
 export interface PaginatedPurchasesResponse {
   items: Purchase[];
+  counts?: PurchaseStatusCounts;
   pagination: {
     page: number;
     limit: number;
@@ -49,6 +50,18 @@ export interface UpdatePurchaseDto {
   items: PurchaseLineDto[];
 }
 
+export interface PurchaseOrderLineDto {
+  productId: number;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface PurchaseOrderDto {
+  supplierId: number;
+  notes?: string;
+  items: PurchaseOrderLineDto[];
+}
+
 export const purchaseService = {
   async getPurchases(params?: PurchaseQueryParams): Promise<PaginatedPurchasesResponse> {
     const response = await api.get<ApiResponse<PaginatedPurchasesResponse>>('/purchases', { params });
@@ -62,6 +75,26 @@ export const purchaseService = {
 
   async createPurchase(data: CreatePurchaseDto): Promise<Purchase> {
     const response = await api.post<ApiResponse<Purchase>>('/purchases', data);
+    return response.data.data;
+  },
+
+  async createOrder(data: PurchaseOrderDto): Promise<Purchase> {
+    const response = await api.post<ApiResponse<Purchase>>('/purchases/orders', data);
+    return response.data.data;
+  },
+
+  async updateOrder(id: number, data: PurchaseOrderDto): Promise<Purchase> {
+    const response = await api.put<ApiResponse<Purchase>>(`/purchases/${id}/order`, data);
+    return response.data.data;
+  },
+
+  async confirmOrder(id: number): Promise<Purchase> {
+    const response = await api.post<ApiResponse<Purchase>>(`/purchases/${id}/confirm`);
+    return response.data.data;
+  },
+
+  async receivePurchase(id: number, data: CreatePurchaseDto): Promise<Purchase> {
+    const response = await api.post<ApiResponse<Purchase>>(`/purchases/${id}/receive`, data);
     return response.data.data;
   },
 

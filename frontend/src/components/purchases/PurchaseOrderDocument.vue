@@ -24,8 +24,29 @@ onMounted(() => {
   }
 });
 
+const isPendingOrder = computed(() => props.purchase?.status === 'PENDING');
+const isConfirmedOrder = computed(() => props.purchase?.status === 'CONFIRMED');
+
+const modalTitle = computed(() => {
+  if (isPendingOrder.value) return "Bon d'Achat — Demande de prix";
+  if (isConfirmedOrder.value) return "Bon d'Achat — Commande confirmée";
+  return "Bon d'Achat";
+});
+
+const toolbarTag = computed(() => {
+  if (isPendingOrder.value) return 'Demande de prix (En attente)';
+  if (isConfirmedOrder.value) return 'Commande confirmée';
+  return "Bon d'Achat (Document Financier)";
+});
+
+const badgeLabel = computed(() => {
+  if (isPendingOrder.value) return "BON D'ACHAT — DEMANDE DE PRIX";
+  if (isConfirmedOrder.value) return "BON D'ACHAT — COMMANDE CONFIRMÉE";
+  return "BON D'ACHAT N°";
+});
+
 const amountWords = computed(() => {
-  if (!props.purchase?.totalAmount) return '';
+  if (isPendingOrder.value || !props.purchase?.totalAmount) return '';
   return amountInFrenchWords(props.purchase.totalAmount);
 });
 
@@ -44,14 +65,14 @@ function handlePrint() {
 <template>
   <AppModal
     :model-value="modelValue"
-    title="Bon d'Achat"
+    :title="modalTitle"
     max-width="900px"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="doc-wrapper">
       <div class="doc-toolbar no-print">
         <div class="toolbar-info">
-          <span class="toolbar-tag">Bon d'Achat (Document Financier)</span>
+          <span class="toolbar-tag">{{ toolbarTag }}</span>
           <span class="font-mono text-muted">{{ purchase?.purchaseNumber }}</span>
         </div>
         <div class="toolbar-actions">
@@ -78,7 +99,7 @@ function handlePrint() {
 
           <div class="meta-block">
             <div class="doc-badge">
-              <span class="badge-label">BON D'ACHAT N°</span>
+              <span class="badge-label">{{ badgeLabel }}</span>
               <span class="badge-num font-mono">{{ purchase.purchaseNumber }}</span>
             </div>
             <div v-if="purchase.supplierInvoiceNumber" class="meta-row">
@@ -116,8 +137,30 @@ function handlePrint() {
           </div>
         </div>
 
-        <!-- Items Table -->
-        <table class="items-table">
+        <!-- Items Table: Demande de prix (PENDING) -->
+        <table v-if="isPendingOrder" class="items-table">
+          <thead>
+            <tr>
+              <th style="width: 36px;">#</th>
+              <th>Référence</th>
+              <th>Désignation</th>
+              <th class="text-right" style="width: 100px;">Quantité</th>
+              <th class="text-right" style="width: 160px;">Prix Unitaire</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(item, idx) in purchase.items" :key="item.id || idx">
+              <td class="font-mono">{{ idx + 1 }}</td>
+              <td class="font-mono font-bold">{{ item.productReference }}</td>
+              <td>{{ item.productName }}</td>
+              <td class="text-right font-mono">{{ formatNumber(item.quantity) }}</td>
+              <td class="text-right blank-price-cell"></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- Items Table: Confirmed / Completed -->
+        <table v-else class="items-table">
           <thead>
             <tr>
               <th style="width: 36px;">#</th>
@@ -140,8 +183,37 @@ function handlePrint() {
           </tbody>
         </table>
 
-        <!-- Financial Summary -->
-        <div class="totals-section">
+        <!-- Pending: Notes only (no prices/totals/payment) -->
+        <div v-if="isPendingOrder">
+          <div v-if="purchase.notes" class="notes-box">
+            <strong>Observations :</strong>
+            <p>{{ purchase.notes }}</p>
+          </div>
+        </div>
+
+        <!-- Confirmed: Total & amount in words only (no payment block) -->
+        <div v-else-if="isConfirmedOrder" class="totals-section">
+          <div class="notes-col">
+            <div v-if="purchase.notes" class="notes-box">
+              <strong>Observations :</strong>
+              <p>{{ purchase.notes }}</p>
+            </div>
+            <div v-if="amountWords" class="words-box">
+              Arrêté la présente commande confirmée à la somme de :<br />
+              <strong>{{ amountWords }}</strong>
+            </div>
+          </div>
+
+          <div class="totals-box">
+            <div class="tot-row grand no-border">
+              <span>TOTAL COMMANDE</span>
+              <strong class="font-mono">{{ formatCurrency(purchase.totalAmount) }}</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Completed / Cancelled: Full Financial Summary -->
+        <div v-else class="totals-section">
           <div class="notes-col">
             <div v-if="purchase.notes" class="notes-box">
               <strong>Observations :</strong>
@@ -408,6 +480,15 @@ function handlePrint() {
   font-size: 14.5px;
   border-bottom: 1px solid #d4d4d4;
   padding-bottom: 6px;
+}
+
+.tot-row.grand.no-border {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.blank-price-cell {
+  min-height: 24px;
 }
 
 .tot-row.remaining {

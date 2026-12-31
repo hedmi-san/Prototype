@@ -522,14 +522,18 @@ function paymentMethodLabel(method: string): string {
                 <td class="font-mono">{{ p.supplierInvoiceNumber || '—' }}</td>
                 <td class="font-mono text-caption">{{ formatDate(p.purchaseDate) }}</td>
                 <td class="text-right font-mono font-bold">{{ formatCurrency(p.totalAmount) }}</td>
-                <td class="text-right font-mono text-success">{{ formatCurrency(p.paidAmount) }}</td>
-                <td class="text-right font-mono text-danger">{{ formatCurrency(p.remainingAmount ?? 0) }}</td>
+                <td class="text-right font-mono" :class="{ 'text-success': p.status !== 'PENDING' && p.status !== 'CONFIRMED' }">
+                  {{ p.status === 'PENDING' || p.status === 'CONFIRMED' ? '—' : formatCurrency(p.paidAmount) }}
+                </td>
+                <td class="text-right font-mono" :class="{ 'text-danger': p.status !== 'PENDING' && p.status !== 'CONFIRMED' }">
+                  {{ p.status === 'PENDING' || p.status === 'CONFIRMED' ? '—' : formatCurrency(p.remainingAmount ?? 0) }}
+                </td>
                 <td>
                   <AppBadge
                     size="sm"
-                    :variant="p.status === 'CANCELLED' ? 'danger' : p.paymentStatus === 'PAID' ? 'success' : p.paymentStatus === 'PARTIALLY_PAID' ? 'warning' : 'danger'"
+                    :variant="p.status === 'PENDING' ? 'neutral' : p.status === 'CONFIRMED' ? 'info' : p.status === 'CANCELLED' ? 'danger' : p.paymentStatus === 'PAID' ? 'success' : p.paymentStatus === 'PARTIALLY_PAID' ? 'warning' : 'danger'"
                   >
-                    {{ p.status === 'CANCELLED' ? 'Annulé' : p.paymentStatus === 'PAID' ? 'Payé' : p.paymentStatus === 'PARTIALLY_PAID' ? 'Partiel' : 'Non payé' }}
+                    {{ p.status === 'PENDING' ? 'En attente' : p.status === 'CONFIRMED' ? 'Confirmé' : p.status === 'CANCELLED' ? 'Annulé' : p.paymentStatus === 'PAID' ? 'Payé' : p.paymentStatus === 'PARTIALLY_PAID' ? 'Partiel' : 'Non payé' }}
                   </AppBadge>
                 </td>
               </tr>

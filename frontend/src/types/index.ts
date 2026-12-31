@@ -72,6 +72,9 @@ export interface Stock {
   availableQuantity: number;
   minStockAlert?: number;
   totalValuation: number;
+  onOrderQuantity?: number;
+  onOrderPending?: number;
+  onOrderConfirmed?: number;
   updatedAt: string;
 }
 
@@ -768,7 +771,16 @@ export interface SupplierRefund {
   createdAt: string;
 }
 
-export type PurchaseStatus = 'COMPLETED' | 'CANCELLED';
+export type PurchaseStatus = 'PENDING' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED';
+export type PurchasePaymentStatus = PaymentStatus | 'NOT_DUE';
+
+export interface PurchaseStatusCounts {
+  all: number;
+  PENDING: number;
+  CONFIRMED: number;
+  COMPLETED: number;
+  CANCELLED: number;
+}
 
 export interface PurchaseItem {
   id: number;
@@ -803,10 +815,12 @@ export interface Purchase {
   paidAmount: number;
   advanceDeducted?: number;
   remainingAmount?: number;
-  paymentStatus: PaymentStatus;
+  paymentStatus: PurchasePaymentStatus;
   status: PurchaseStatus;
   notes?: string;
   purchaseDate: string;
+  confirmedAt?: string | null;
+  receivedAt?: string | null;
   createdById?: number;
   createdByName?: string;
   userId?: number;

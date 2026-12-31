@@ -52,6 +52,9 @@ export interface Stock {
   repairer_price?: number;
   total_valuation?: number;
   min_stock_alert?: number;
+  on_order_quantity?: number;
+  on_order_pending?: number;
+  on_order_confirmed?: number;
   updated_at: string;
 }
 
@@ -205,10 +208,12 @@ export interface Purchase {
   total_amount: number;
   paid_amount: number;
   advance_deducted: number;
-  payment_status: 'PAID' | 'PARTIALLY_PAID' | 'UNPAID' | 'CANCELLED';
-  status: 'COMPLETED' | 'CANCELLED';
+  payment_status: 'PAID' | 'PARTIALLY_PAID' | 'UNPAID' | 'CANCELLED' | 'NOT_DUE';
+  status: 'PENDING' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED';
   notes?: string | null;
   purchase_date: string;
+  confirmed_at?: string | null;
+  received_at?: string | null;
   created_at: string;
   updated_at: string;
   items?: PurchaseItem[];

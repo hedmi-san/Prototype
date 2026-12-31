@@ -9,6 +9,7 @@ interface Props {
   stockList?: Stock[];
   priceTier?: SellingPriceTier;
   placeholder?: string;
+  fallbackLabel?: string;
   disabled?: boolean;
   required?: boolean;
   maxResults?: number;
@@ -19,6 +20,7 @@ const props = withDefaults(defineProps<Props>(), {
   stockList: () => [],
   priceTier: 'gros',
   placeholder: 'Rechercher un produit (nom ou référence)...',
+  fallbackLabel: '',
   disabled: false,
   required: false,
   maxResults: 10,
@@ -78,6 +80,10 @@ function syncSearchQueryFromModel() {
     const found = productStore.getProductById(props.modelValue);
     if (found) {
       searchQuery.value = formatProductDisplay(found);
+      return;
+    }
+    if (props.fallbackLabel) {
+      searchQuery.value = props.fallbackLabel;
       return;
     }
   }

@@ -77,7 +77,11 @@ async function fetchUnpaidPurchases(supplierId: number) {
   allocations.value = {};
   try {
     const res = await supplierService.getSupplierPurchases(supplierId, { limit: 100 });
-    unpaidPurchases.value = res.items.filter((p: Purchase) => p.paymentStatus !== 'PAID' && p.status !== 'CANCELLED');
+    unpaidPurchases.value = res.items.filter(
+      (p: Purchase) =>
+        p.status === 'COMPLETED' &&
+        (p.paymentStatus === 'UNPAID' || p.paymentStatus === 'PARTIALLY_PAID')
+    );
   } catch (err) {
     console.error('Failed to load unpaid purchases', err);
   } finally {

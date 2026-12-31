@@ -1,10 +1,525 @@
 import { Router } from 'express';
+import type { PoolClient } from 'pg';
 import { query, runTransaction } from '../db/database.js';
 import { sendSuccess, sendError } from '../common/response.js';
 import { generateCsv, sendCsv, CsvColumn } from '../common/csv.js';
 import { authenticate, requireRole, AuthRequest, logAudit } from '../middleware/auth.js';
+import type { UserContext } from '../types/index.js';
 
 const router = Router();
+
+const PRE_RECEPTION_STATUSES = new Set(['PENDING', 'CONFIRMED']);
+
+function isPreReceptionStatus(status?: string | null): boolean {
+  return Boolean(status && PRE_RECEPTION_STATUSES.has(status));
+}
+
+function mapPurchaseRow(p: any, items: any[]) {
+  const isPreReception = isPreReceptionStatus(p.status);
+  return {
+    id: p.id,
+    purchaseNumber: p.purchase_number,
+    supplierInvoiceNumber: p.supplier_invoice_number || '',
+    userId: p.user_id,
+    userName: p.user_name,
+    createdById: p.user_id,
+    createdByName: p.user_name,
+    supplierId: p.supplier_id,
+    supplierName: p.supplier_record_name || p.supplier_name || 'Fournisseur Divers / Comptant',
+    supplierCode: p.supplier_code || '',
+    supplierIsDefault: Boolean(p.supplier_is_default || p.supplier_code === 'FRN-DIVERS'),
+    supplierPhone: p.supplier_phone || p.supplier_record_phone || '',
+    supplierAddress: p.supplier_address || '',
+    supplierRc: p.supplier_rc || '',
+    supplierNif: p.supplier_nif || '',
+    supplierArt: p.supplier_art || '',
+    supplierNis: p.supplier_nis || '',
+    totalAmount: Number(p.total_amount),
+    paidAmount: Number(p.paid_amount || 0),
+    advanceDeducted: Number(p.advance_deducted || 0),
+    remainingAmount: isPreReception ? 0 : Math.max(0, Number(p.total_amount) - Number(p.paid_amount || 0)),
+    paymentStatus:
+      p.payment_status ||
+      (isPreReception ? 'NOT_DUE' : (Number(p.paid_amount) >= Number(p.total_amount) ? 'PAID' : 'UNPAID')),
+    status: p.status,
+    notes: p.notes || '',
+    purchaseDate: p.purchase_date || p.created_at,
+    confirmedAt: p.confirmed_at || null,
+    receivedAt: p.received_at || null,
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+    items,
+  };
+}
+
+async function fetchFullPurchaseById(id: number) {
+  const purRes = await query(`
+    SELECT pur.id, pur.purchase_number, pur.supplier_invoice_number,
+           pur.user_id, u.full_name as user_name,
+           pur.supplier_id, sup.name as supplier_record_name, sup.code as supplier_code,
+           sup.phone as supplier_record_phone, sup.address as supplier_address,
+           sup.rc as supplier_rc, sup.nif as supplier_nif, sup.art as supplier_art, sup.nis as supplier_nis,
+           sup.is_default as supplier_is_default,
+           pur.supplier_name, pur.supplier_phone,
+           pur.total_amount, pur.paid_amount, pur.advance_deducted, pur.payment_status, pur.status,
+           pur.notes, COALESCE(pur.purchase_date, pur.created_at) as purchase_date,
+           pur.confirmed_at, pur.received_at, pur.created_at, pur.updated_at
+    FROM purchases pur
+    JOIN users u ON pur.user_id = u.id
+    LEFT JOIN suppliers sup ON pur.supplier_id = sup.id
+    WHERE pur.id = $1
+  `, [id]);
+
+  const p = purRes.rows[0];
+  if (!p) return null;
+
+  const itemsRes = await query(`
+    SELECT pi.id, pi.product_id, prod.name as product_name, prod.reference as product_reference,
+           prod.brand as product_brand, prod.unit as product_unit, prod.box_size as product_box_size,
+           prod.purchase_price as current_product_purchase_price,
+           pi.quantity, pi.unit_price, pi.subtotal, pi.update_product_price
+    FROM purchase_items pi
+    JOIN products prod ON pi.product_id = prod.id
+    WHERE pi.purchase_id = $1
+    ORDER BY pi.id ASC
+  `, [p.id]);
+
+  const items = itemsRes.rows.map((i: any) => ({
+    id: i.id,
+    productId: i.product_id,
+    productName: i.product_name,
+    productReference: i.product_reference,
+    productBrand: i.product_brand || '',
+    productUnit: i.product_unit || 'PIECE',
+    productBoxSize: Number(i.product_box_size || 0),
+    currentProductPurchasePrice: Number(i.current_product_purchase_price || 0),
+    quantity: Number(i.quantity),
+    unitPrice: Number(i.unit_price),
+    subtotal: Number(i.subtotal),
+    updateProductPrice: Boolean(i.update_product_price),
+  }));
+
+  return mapPurchaseRow(p, items);
+}
+
+interface PurchaseReceptionInput {
+  supplierId?: number | string | null;
+  supplierInvoiceNumber?: string | null;
+  supplierName?: string | null;
+  supplierPhone?: string | null;
+  purchaseDate?: string | null;
+  notes?: string | null;
+  items: any[];
+  paymentCondition?: string;
+  downpaymentAmount?: number | string | null;
+  paymentMethod?: string;
+  useAdvanceCredit?: boolean;
+}
+
+interface PurchaseReceptionOptions {
+  existingPurchaseId?: number;
+  purchaseNumber?: string;
+}
+
+interface PurchaseReceptionResult {
+  id: number;
+  purchaseNumber: string;
+  totalAmount: number;
+  paidAmount: number;
+  advanceDeducted: number;
+  paymentStatus: string;
+  purchaseDate: string | null;
+  supplierId: number | null;
+  supplierName: string;
+  isOptedOut: boolean;
+  availableAdvance: number;
+  priceUpdates: Array<{ productId: number; productName: string; oldPrice: number; newPrice: number }>;
+}
+
+async function applyPurchaseReception(
+  dbClient: PoolClient,
+  user: UserContext | undefined,
+  input: PurchaseReceptionInput,
+  options: PurchaseReceptionOptions = {}
+): Promise<PurchaseReceptionResult> {
+  const {
+    supplierId,
+    supplierInvoiceNumber,
+    supplierName,
+    supplierPhone,
+    purchaseDate,
+    notes,
+    items,
+    paymentCondition,
+    downpaymentAmount,
+    paymentMethod,
+    useAdvanceCredit,
+  } = input;
+
+  const purchaseNumber = options.purchaseNumber || generatePurchaseNumber();
+
+  // 1. Resolve and lock supplier record (defaulting to FRN-DIVERS if omitted)
+  let targetSupplierId: number | null = supplierId ? Number(supplierId) : null;
+  let supplierRecord: any = null;
+
+  if (targetSupplierId) {
+    const supRes = await dbClient.query(
+      'SELECT id, name, code, phone, current_balance, is_default, active FROM suppliers WHERE id = $1 FOR UPDATE',
+      [targetSupplierId]
+    );
+    supplierRecord = supRes.rows[0];
+    if (!supplierRecord) {
+      throw new Error(`Fournisseur introuvable avec l'id ${targetSupplierId}`);
+    }
+    if (!supplierRecord.active) {
+      throw new Error(`Le fournisseur ${supplierRecord.name} est inactif`);
+    }
+  } else {
+    const defSupRes = await dbClient.query(
+      'SELECT id, name, code, phone, current_balance, is_default, active FROM suppliers WHERE is_default = TRUE LIMIT 1 FOR UPDATE'
+    );
+    if (!defSupRes.rowCount || defSupRes.rowCount === 0) {
+      throw new Error('Aucun fournisseur par défaut (FRN-DIVERS) trouvé. Veuillez sélectionner un fournisseur.');
+    }
+    supplierRecord = defSupRes.rows[0];
+    targetSupplierId = supplierRecord.id;
+  }
+
+  // 2. Validate line items & fetch products in deterministic product_id order
+  const uniqueProductIds = Array.from(
+    new Set(items.map((it: any) => Number(it.productId)).filter((pid) => !isNaN(pid) && pid > 0))
+  ).sort((a, b) => a - b);
+
+  if (uniqueProductIds.length === 0) {
+    throw new Error('Produits invalides dans la liste des articles');
+  }
+
+  const productMap = new Map<number, any>();
+  for (const pid of uniqueProductIds) {
+    const prodRes = await dbClient.query(
+      'SELECT id, name, reference, purchase_price, active FROM products WHERE id = $1 FOR UPDATE',
+      [pid]
+    );
+    const prod = prodRes.rows[0];
+    if (!prod) {
+      throw new Error(`Produit introuvable avec l'identifiant ${pid}`);
+    }
+    if (!prod.active) {
+      throw new Error(`Le produit "${prod.name}" est archivé et ne peut pas être acheté.`);
+    }
+    productMap.set(pid, prod);
+  }
+
+  interface NormalizedLine {
+    productId: number;
+    quantity: number;
+    unitPrice: number;
+    subtotal: number;
+    updateProductPrice: boolean;
+  }
+
+  const normalizedLines: NormalizedLine[] = [];
+  const qtyByProductId = new Map<number, number>();
+  let totalAmount = 0;
+
+  for (const item of items) {
+    const pid = Number(item.productId);
+    const prod = productMap.get(pid);
+    if (!prod) {
+      throw new Error(`Produit introuvable avec l'identifiant ${item.productId}`);
+    }
+    const qty = Number(item.quantity);
+    if (!Number.isInteger(qty) || qty <= 0) {
+      throw new Error(`Quantité invalide pour ${prod.name} : doit être un entier strictement positif`);
+    }
+    const unitPrice = item.unitPrice !== undefined && item.unitPrice !== null && item.unitPrice !== ''
+      ? Number(item.unitPrice)
+      : Number(prod.purchase_price || 0);
+    if (isNaN(unitPrice) || unitPrice < 0) {
+      throw new Error(`Prix d'achat unitaire invalide pour ${prod.name}`);
+    }
+
+    const subtotal = Math.round(qty * unitPrice * 100) / 100;
+    const updateProductPrice = Boolean(item.updateProductPrice);
+    normalizedLines.push({ productId: pid, quantity: qty, unitPrice, subtotal, updateProductPrice });
+    qtyByProductId.set(pid, (qtyByProductId.get(pid) || 0) + qty);
+    totalAmount += subtotal;
+  }
+
+  totalAmount = Math.round(totalAmount * 100) / 100;
+
+  // 3. Payment & advance credit calculation (with strict FRN-DIVERS backend enforcement)
+  const isDefaultSupplier = Boolean(supplierRecord.is_default);
+  const prevBal = Number(supplierRecord.current_balance || 0);
+
+  let advanceDeducted = 0;
+  let isOptedOut = false;
+  let availableAdvance = 0;
+  let cashPaid = 0;
+
+  if (isDefaultSupplier) {
+    if (paymentCondition && paymentCondition !== 'FULL_CASH') {
+      throw new Error('Les achats auprès du Fournisseur Divers / Comptant (FRN-DIVERS) doivent être obligatoirement réglés au comptant (FULL_CASH). Aucun crédit, acompte ou avance n\'est autorisé.');
+    }
+    if (downpaymentAmount !== undefined && downpaymentAmount !== null && downpaymentAmount !== '') {
+      const numDown = Number(downpaymentAmount);
+      if (isNaN(numDown) || Math.abs(numDown - totalAmount) > 0.01) {
+        throw new Error(`Pour le Fournisseur Divers / Comptant (FRN-DIVERS), le montant payé doit correspondre exactement au total (${totalAmount.toFixed(2)} DA) sans crédit ni trop-perçu.`);
+      }
+    }
+    advanceDeducted = 0;
+    cashPaid = totalAmount;
+  } else {
+    availableAdvance = prevBal < 0 ? Math.abs(prevBal) : 0;
+
+    if (availableAdvance > 0) {
+      if (useAdvanceCredit === false) {
+        isOptedOut = true;
+        advanceDeducted = 0;
+      } else {
+        advanceDeducted = Math.min(totalAmount, availableAdvance);
+      }
+    }
+
+    const netRemaining = Math.max(0, Math.round((totalAmount - advanceDeducted) * 100) / 100);
+
+    if (advanceDeducted > 0 && netRemaining === 0) {
+      cashPaid = 0;
+    } else if (paymentCondition === 'CREDIT') {
+      cashPaid = 0;
+    } else if (paymentCondition === 'PARTIAL_DOWNPAYMENT') {
+      const reqDown = Number(downpaymentAmount);
+      if (isNaN(reqDown) || reqDown < 0) {
+        throw new Error("Le montant de l'acompte doit être supérieur ou égal à 0");
+      }
+      cashPaid = Math.max(0, Math.min(netRemaining, reqDown));
+    } else {
+      cashPaid = netRemaining;
+    }
+  }
+
+  const paidAmount = Math.round((advanceDeducted + cashPaid) * 100) / 100;
+  let paymentStatus = 'PAID';
+  if (paidAmount <= 0 && totalAmount > 0) {
+    paymentStatus = 'UNPAID';
+  } else if (paidAmount < totalAmount - 0.001) {
+    paymentStatus = 'PARTIALLY_PAID';
+  }
+
+  // 4. Lock/upsert stock and increment physical_quantity in ascending product_id order
+  const finalSupplierName = (supplierName && !isDefaultSupplier ? String(supplierName).trim() : '') || supplierRecord.name;
+  const finalSupplierPhone = supplierPhone !== undefined && supplierPhone !== null && String(supplierPhone).trim()
+    ? String(supplierPhone).trim()
+    : (supplierRecord.phone || '');
+  const cleanExternalRef = supplierInvoiceNumber ? String(supplierInvoiceNumber).trim() : null;
+  const cleanNotes = notes ? String(notes).trim() : null;
+
+  for (const pid of uniqueProductIds) {
+    const addedQty = qtyByProductId.get(pid) || 0;
+    const stockRes = await dbClient.query('SELECT id, physical_quantity FROM stock WHERE product_id = $1 FOR UPDATE', [pid]);
+    if (stockRes.rows[0]) {
+      await dbClient.query(
+        'UPDATE stock SET physical_quantity = physical_quantity + $1, updated_at = NOW() WHERE id = $2',
+        [addedQty, stockRes.rows[0].id]
+      );
+    } else {
+      await dbClient.query(
+        'INSERT INTO stock (product_id, physical_quantity) VALUES ($1, $2)',
+        [pid, addedQty]
+      );
+    }
+
+    const movNote = cleanExternalRef
+      ? `Achat fournisseur ${finalSupplierName} (Réf BL/Fact: ${cleanExternalRef})`
+      : `Achat fournisseur ${finalSupplierName}`;
+    await dbClient.query(`
+      INSERT INTO stock_movements (product_id, movement_type, quantity_change, reference, notes)
+      VALUES ($1, 'PURCHASE', $2, $3, $4)
+    `, [pid, addedQty, purchaseNumber, movNote]);
+  }
+
+  // 5. Create or update Purchase record & Purchase Items
+  const formattedPurchaseDate = normalizePurchaseDate(purchaseDate);
+  let purchaseId: number;
+
+  if (options.existingPurchaseId) {
+    purchaseId = options.existingPurchaseId;
+    await dbClient.query(`
+      UPDATE purchases
+      SET supplier_invoice_number = $1,
+          supplier_id = $2,
+          supplier_name = $3,
+          supplier_phone = $4,
+          total_amount = $5,
+          paid_amount = $6,
+          advance_deducted = $7,
+          payment_status = $8,
+          status = 'COMPLETED',
+          notes = $9,
+          purchase_date = COALESCE($10::timestamptz, NOW()),
+          received_at = NOW(),
+          updated_at = NOW()
+      WHERE id = $11
+    `, [
+      cleanExternalRef,
+      targetSupplierId,
+      finalSupplierName,
+      finalSupplierPhone,
+      totalAmount,
+      paidAmount,
+      advanceDeducted,
+      paymentStatus,
+      cleanNotes,
+      formattedPurchaseDate,
+      purchaseId,
+    ]);
+    await dbClient.query('DELETE FROM purchase_items WHERE purchase_id = $1', [purchaseId]);
+  } else {
+    const purInsertRes = await dbClient.query(`
+      INSERT INTO purchases (
+        purchase_number, supplier_invoice_number, user_id, supplier_id,
+        supplier_name, supplier_phone, total_amount, paid_amount, advance_deducted, payment_status,
+        status, notes, purchase_date, received_at, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'COMPLETED', $11, COALESCE($12::timestamptz, NOW()), NOW(), NOW(), NOW())
+      RETURNING id
+    `, [
+      purchaseNumber,
+      cleanExternalRef,
+      user ? user.id : 1,
+      targetSupplierId,
+      finalSupplierName,
+      finalSupplierPhone,
+      totalAmount,
+      paidAmount,
+      advanceDeducted,
+      paymentStatus,
+      cleanNotes,
+      formattedPurchaseDate,
+    ]);
+    purchaseId = purInsertRes.rows[0].id;
+  }
+
+  const priceUpdates: Array<{ productId: number; productName: string; oldPrice: number; newPrice: number }> = [];
+  for (const line of normalizedLines) {
+    await dbClient.query(`
+      INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_price, subtotal, update_product_price)
+      VALUES ($1, $2, $3, $4, $5, $6)
+    `, [purchaseId, line.productId, line.quantity, line.unitPrice, line.subtotal, line.updateProductPrice]);
+
+    if (line.updateProductPrice) {
+      const prod = productMap.get(line.productId);
+      const oldPrice = Number(prod.purchase_price || 0);
+      if (Math.abs(line.unitPrice - oldPrice) > 0.0001) {
+        await dbClient.query(
+          'UPDATE products SET purchase_price = $1, updated_at = NOW() WHERE id = $2',
+          [line.unitPrice, line.productId]
+        );
+        prod.purchase_price = line.unitPrice;
+        priceUpdates.push({
+          productId: line.productId,
+          productName: prod.name,
+          oldPrice,
+          newPrice: line.unitPrice,
+        });
+      }
+    }
+  }
+
+  // 6. Account 401 Supplier Ledger Entries
+  if (targetSupplierId) {
+    const afterCreditBal = Math.round((prevBal + totalAmount) * 100) / 100;
+    let purchaseDesc = `Bon d'achat ${purchaseNumber}`;
+    if (cleanExternalRef) {
+      purchaseDesc += ` (Réf: ${cleanExternalRef})`;
+    }
+    if (advanceDeducted > 0) {
+      purchaseDesc += ` (Imputation avance: ${advanceDeducted.toFixed(2)} DA)`;
+    }
+
+    await dbClient.query(`
+      INSERT INTO supplier_transactions (
+        supplier_id, type, reference_type, reference_id,
+        debit, credit, running_balance, description, transaction_date, created_by, created_at
+      ) VALUES ($1, 'PURCHASE', 'PURCHASE', $2, 0, $3, $4, $5, COALESCE($6::timestamptz, NOW()), $7, NOW())
+    `, [
+      targetSupplierId,
+      purchaseId,
+      totalAmount,
+      afterCreditBal,
+      purchaseDesc,
+      formattedPurchaseDate,
+      user?.id || 1,
+    ]);
+
+    let finalSupplierBalance = afterCreditBal;
+
+    if (cashPaid > 0) {
+      finalSupplierBalance = Math.round((afterCreditBal - cashPaid) * 100) / 100;
+      const payNumber = generatePaymentNumber();
+
+      const payInsertRes = await dbClient.query(`
+        INSERT INTO supplier_payments (
+          payment_number, supplier_id, amount, payment_method,
+          reference_number, payment_date, notes, created_by, created_at
+        ) VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()), $7, $8, NOW())
+        RETURNING id
+      `, [
+        payNumber,
+        targetSupplierId,
+        cashPaid,
+        paymentMethod || 'CASH',
+        purchaseNumber,
+        formattedPurchaseDate,
+        `Règlement achat ${purchaseNumber}`,
+        user?.id || 1,
+      ]);
+      const paymentId = payInsertRes.rows[0].id;
+
+      const payTxRes = await dbClient.query(`
+        INSERT INTO supplier_transactions (
+          supplier_id, type, reference_type, reference_id,
+          debit, credit, running_balance, description, transaction_date, created_by, created_at
+        ) VALUES ($1, 'PAYMENT', 'SUPPLIER_PAYMENT', $2, $3, 0, $4, $5, COALESCE($6::timestamptz, NOW()), $7, NOW())
+        RETURNING id
+      `, [
+        targetSupplierId,
+        paymentId,
+        cashPaid,
+        finalSupplierBalance,
+        `Règlement ${paymentMethod || 'CASH'} achat ${purchaseNumber}`,
+        formattedPurchaseDate,
+        user?.id || 1,
+      ]);
+      const payTxId = payTxRes.rows[0].id;
+
+      await dbClient.query('UPDATE supplier_payments SET transaction_id = $1 WHERE id = $2', [payTxId, paymentId]);
+      await dbClient.query(`
+        INSERT INTO supplier_payment_allocations (payment_id, purchase_id, allocated_amount)
+        VALUES ($1, $2, $3)
+      `, [paymentId, purchaseId, cashPaid]);
+    }
+
+    await dbClient.query('UPDATE suppliers SET current_balance = $1, updated_at = NOW() WHERE id = $2', [
+      isDefaultSupplier ? 0 : finalSupplierBalance,
+      targetSupplierId,
+    ]);
+  }
+
+  return {
+    id: purchaseId,
+    purchaseNumber,
+    totalAmount,
+    paidAmount,
+    advanceDeducted,
+    paymentStatus,
+    purchaseDate: formattedPurchaseDate,
+    supplierId: targetSupplierId,
+    supplierName: finalSupplierName,
+    isOptedOut,
+    availableAdvance,
+    priceUpdates,
+  };
+}
 
 function normalizePurchaseDate(input?: string | null): string | null {
   if (!input || typeof input !== 'string') return null;
@@ -45,58 +560,88 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 25));
     const offset = (page - 1) * limit;
 
-    let baseFromWhere = `
+    const baseJoin = `
       FROM purchases pur
       JOIN users u ON pur.user_id = u.id
       LEFT JOIN suppliers sup ON pur.supplier_id = sup.id
     `;
-    const whereClauses: string[] = [];
-    const params: any[] = [];
 
-    if (supplierId) {
-      params.push(supplierId);
-      whereClauses.push(`pur.supplier_id = $${params.length}`);
-    }
+    const buildFilterClauses = (includeStatusAndPayment: boolean) => {
+      const clauses: string[] = [];
+      const p: any[] = [];
 
-    if (paymentStatus) {
-      params.push(paymentStatus);
-      whereClauses.push(`pur.payment_status = $${params.length}`);
-    }
+      if (supplierId) {
+        p.push(supplierId);
+        clauses.push(`pur.supplier_id = $${p.length}`);
+      }
 
-    if (status) {
-      params.push(status);
-      whereClauses.push(`pur.status = $${params.length}`);
-    }
+      if (includeStatusAndPayment && paymentStatus) {
+        p.push(paymentStatus);
+        clauses.push(`pur.payment_status = $${p.length}`);
+        if (paymentStatus === 'PAID' || paymentStatus === 'PARTIALLY_PAID' || paymentStatus === 'UNPAID') {
+          clauses.push(`pur.status = 'COMPLETED'`);
+        }
+      }
 
-    if (startDate) {
-      const formattedStart = startDate.length === 10 ? `${startDate} 00:00:00` : startDate;
-      params.push(formattedStart);
-      whereClauses.push(`COALESCE(pur.purchase_date, pur.created_at) >= $${params.length}`);
-    }
+      if (includeStatusAndPayment && status) {
+        p.push(status);
+        clauses.push(`pur.status = $${p.length}`);
+      }
 
-    if (endDate) {
-      const formattedEnd = endDate.length === 10 ? `${endDate} 23:59:59` : endDate;
-      params.push(formattedEnd);
-      whereClauses.push(`COALESCE(pur.purchase_date, pur.created_at) <= $${params.length}`);
-    }
+      if (startDate) {
+        const formattedStart = startDate.length === 10 ? `${startDate} 00:00:00` : startDate;
+        p.push(formattedStart);
+        clauses.push(`COALESCE(pur.purchase_date, pur.created_at) >= $${p.length}`);
+      }
 
-    if (search) {
-      const p1 = params.length + 1;
-      const p2 = params.length + 2;
-      const p3 = params.length + 3;
-      const p4 = params.length + 4;
-      const p5 = params.length + 5;
-      whereClauses.push(`(pur.purchase_number ILIKE $${p1} OR COALESCE(pur.supplier_invoice_number, '') ILIKE $${p2} OR pur.supplier_name ILIKE $${p3} OR sup.name ILIKE $${p4} OR sup.code ILIKE $${p5})`);
-      const pattern = `%${search}%`;
-      params.push(pattern, pattern, pattern, pattern, pattern);
-    }
+      if (endDate) {
+        const formattedEnd = endDate.length === 10 ? `${endDate} 23:59:59` : endDate;
+        p.push(formattedEnd);
+        clauses.push(`COALESCE(pur.purchase_date, pur.created_at) <= $${p.length}`);
+      }
 
-    if (whereClauses.length > 0) {
-      baseFromWhere += ' WHERE ' + whereClauses.join(' AND ');
-    }
+      if (search) {
+        const p1 = p.length + 1;
+        const p2 = p.length + 2;
+        const p3 = p.length + 3;
+        const p4 = p.length + 4;
+        const p5 = p.length + 5;
+        clauses.push(`(pur.purchase_number ILIKE $${p1} OR COALESCE(pur.supplier_invoice_number, '') ILIKE $${p2} OR pur.supplier_name ILIKE $${p3} OR sup.name ILIKE $${p4} OR sup.code ILIKE $${p5})`);
+        const pattern = `%${search}%`;
+        p.push(pattern, pattern, pattern, pattern, pattern);
+      }
 
-    const countRes = await query(`SELECT COUNT(*) as count ${baseFromWhere}`, params);
+      return {
+        whereSql: clauses.length > 0 ? ' WHERE ' + clauses.join(' AND ') : '',
+        params: p,
+      };
+    };
+
+    const { whereSql, params } = buildFilterClauses(true);
+    const { whereSql: countsWhereSql, params: countsParams } = buildFilterClauses(false);
+    const baseFromWhere = `${baseJoin}${whereSql}`;
+
+    const [countRes, statusCountsRes] = await Promise.all([
+      query(`SELECT COUNT(*) as count ${baseFromWhere}`, params),
+      query(`
+        SELECT
+          COUNT(*) as all_count,
+          COUNT(*) FILTER (WHERE pur.status = 'PENDING') as pending_count,
+          COUNT(*) FILTER (WHERE pur.status = 'CONFIRMED') as confirmed_count,
+          COUNT(*) FILTER (WHERE pur.status = 'COMPLETED') as completed_count,
+          COUNT(*) FILTER (WHERE pur.status = 'CANCELLED') as cancelled_count
+        ${baseJoin}${countsWhereSql}
+      `, countsParams),
+    ]);
     const total = Number(countRes.rows[0]?.count || 0);
+    const sc = statusCountsRes.rows[0] || {};
+    const counts = {
+      all: Number(sc.all_count || 0),
+      PENDING: Number(sc.pending_count || 0),
+      CONFIRMED: Number(sc.confirmed_count || 0),
+      COMPLETED: Number(sc.completed_count || 0),
+      CANCELLED: Number(sc.cancelled_count || 0),
+    };
 
     const selectParams = [...params, limit, offset];
     const limitIdx = selectParams.length - 1;
@@ -106,11 +651,13 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
       SELECT pur.id, pur.purchase_number, pur.supplier_invoice_number,
              pur.user_id, u.full_name as user_name,
              pur.supplier_id, sup.name as supplier_record_name, sup.code as supplier_code,
-             sup.address as supplier_address, sup.rc as supplier_rc, sup.nif as supplier_nif,
+             sup.phone as supplier_record_phone, sup.address as supplier_address,
+             sup.rc as supplier_rc, sup.nif as supplier_nif,
              sup.art as supplier_art, sup.nis as supplier_nis, sup.is_default as supplier_is_default,
              pur.supplier_name, pur.supplier_phone,
              pur.total_amount, pur.paid_amount, pur.advance_deducted, pur.payment_status, pur.status,
-             pur.notes, COALESCE(pur.purchase_date, pur.created_at) as purchase_date, pur.created_at, pur.updated_at
+             pur.notes, COALESCE(pur.purchase_date, pur.created_at) as purchase_date,
+             pur.confirmed_at, pur.received_at, pur.created_at, pur.updated_at
       ${baseFromWhere}
       ORDER BY COALESCE(pur.purchase_date, pur.created_at) DESC, pur.id DESC
       LIMIT $${limitIdx} OFFSET $${offsetIdx}
@@ -155,39 +702,11 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
       }
     }
 
-    const items = purchasesRows.map((p: any) => ({
-      id: p.id,
-      purchaseNumber: p.purchase_number,
-      supplierInvoiceNumber: p.supplier_invoice_number || '',
-      userId: p.user_id,
-      userName: p.user_name,
-      createdById: p.user_id,
-      createdByName: p.user_name,
-      supplierId: p.supplier_id,
-      supplierName: p.supplier_record_name || p.supplier_name || 'Fournisseur Divers / Comptant',
-      supplierCode: p.supplier_code || '',
-      supplierIsDefault: Boolean(p.supplier_is_default || p.supplier_code === 'FRN-DIVERS'),
-      supplierPhone: p.supplier_phone || '',
-      supplierAddress: p.supplier_address || '',
-      supplierRc: p.supplier_rc || '',
-      supplierNif: p.supplier_nif || '',
-      supplierArt: p.supplier_art || '',
-      supplierNis: p.supplier_nis || '',
-      totalAmount: Number(p.total_amount),
-      paidAmount: Number(p.paid_amount || 0),
-      advanceDeducted: Number(p.advance_deducted || 0),
-      remainingAmount: Math.max(0, Number(p.total_amount) - Number(p.paid_amount || 0)),
-      paymentStatus: p.payment_status || (Number(p.paid_amount) >= Number(p.total_amount) ? 'PAID' : 'UNPAID'),
-      status: p.status,
-      notes: p.notes || '',
-      purchaseDate: p.purchase_date || p.created_at,
-      createdAt: p.created_at,
-      updatedAt: p.updated_at,
-      items: itemsByPurchaseId[p.id] || [],
-    }));
+    const items = purchasesRows.map((p: any) => mapPurchaseRow(p, itemsByPurchaseId[p.id] || []));
 
     return sendSuccess(res, {
       items,
+      counts,
       pagination: {
         page,
         limit,
@@ -205,6 +724,7 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
   try {
     const supplierId = req.query.supplierId ? Number(req.query.supplierId) : undefined;
     const paymentStatus = req.query.paymentStatus as string | undefined;
+    const status = req.query.status as string | undefined;
     const startDate = req.query.startDate as string | undefined;
     const endDate = req.query.endDate as string | undefined;
     const search = (req.query.search as string | undefined)?.trim();
@@ -224,6 +744,13 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
     if (paymentStatus) {
       params.push(paymentStatus);
       whereClauses.push(`pur.payment_status = $${params.length}`);
+      if (paymentStatus === 'PAID' || paymentStatus === 'PARTIALLY_PAID' || paymentStatus === 'UNPAID') {
+        whereClauses.push(`pur.status = 'COMPLETED'`);
+      }
+    }
+    if (status) {
+      params.push(status);
+      whereClauses.push(`pur.status = $${params.length}`);
     }
     if (startDate) {
       const formattedStart = startDate.length === 10 ? `${startDate} 00:00:00` : startDate;
@@ -289,26 +816,46 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
       { header: 'Code Fournisseur', format: (p) => p.supplier_code || '-' },
       { header: 'Enregistré par', key: 'user_name' },
       { header: 'Montant Total (DZD)', key: 'total_amount' },
-      { header: 'Montant Payé (DZD)', key: 'paid_amount' },
-      { header: 'Avance Imputée (DZD)', key: 'advance_deducted' },
+      {
+        header: 'Montant Payé (DZD)',
+        format: (p) => (isPreReceptionStatus(p.status) ? '—' : String(p.paid_amount ?? 0)),
+      },
+      {
+        header: 'Avance Imputée (DZD)',
+        format: (p) => (isPreReceptionStatus(p.status) ? '—' : String(p.advance_deducted ?? 0)),
+      },
       {
         header: 'Reste à Payer (DZD)',
-        format: (p) => String(Math.max(0, Number(p.total_amount) - Number(p.paid_amount || 0))),
+        format: (p) =>
+          isPreReceptionStatus(p.status)
+            ? '—'
+            : String(Math.max(0, Number(p.total_amount) - Number(p.paid_amount || 0))),
       },
       {
         header: 'Statut Paiement',
         format: (p) =>
-          p.payment_status === 'PAID'
-            ? 'Payé'
-            : p.payment_status === 'PARTIALLY_PAID'
-              ? 'Partiel'
-              : p.payment_status === 'CANCELLED'
-                ? 'Annulé'
-                : 'Non payé',
+          p.payment_status === 'NOT_DUE' || isPreReceptionStatus(p.status)
+            ? '—'
+            : p.payment_status === 'PAID'
+              ? 'Payé'
+              : p.payment_status === 'PARTIALLY_PAID'
+                ? 'Partiel'
+                : p.payment_status === 'CANCELLED'
+                  ? 'Annulé'
+                  : 'Non payé',
       },
       {
         header: 'Statut',
-        format: (p) => (p.status === 'COMPLETED' ? 'Complété' : p.status === 'CANCELLED' ? 'Annulé' : p.status),
+        format: (p) =>
+          p.status === 'PENDING'
+            ? 'En attente'
+            : p.status === 'CONFIRMED'
+              ? 'Confirmé'
+              : p.status === 'COMPLETED'
+                ? 'Complété'
+                : p.status === 'CANCELLED'
+                  ? 'Annulé'
+                  : p.status,
       },
       { header: 'Articles', format: (p) => (itemsByPurchaseId[p.id] || []).join(' ; ') },
     ];
@@ -321,144 +868,33 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
   }
 });
 
-// GET /api/purchases/:id - Single purchase details
-router.get('/:id', authenticate, async (req: AuthRequest, res) => {
+// POST /api/purchases/orders - Create pre-reception Bon d'Achat (PENDING, no stock/ledger/payment effect)
+router.post('/orders', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
   try {
-    const id = Number(req.params.id);
-    const purRes = await query(`
-      SELECT pur.id, pur.purchase_number, pur.supplier_invoice_number,
-             pur.user_id, u.full_name as user_name,
-             pur.supplier_id, sup.name as supplier_record_name, sup.code as supplier_code,
-             sup.phone as supplier_record_phone, sup.address as supplier_address,
-             sup.rc as supplier_rc, sup.nif as supplier_nif, sup.art as supplier_art, sup.nis as supplier_nis,
-             sup.is_default as supplier_is_default,
-             pur.supplier_name, pur.supplier_phone,
-             pur.total_amount, pur.paid_amount, pur.advance_deducted, pur.payment_status, pur.status,
-             pur.notes, COALESCE(pur.purchase_date, pur.created_at) as purchase_date, pur.created_at, pur.updated_at
-      FROM purchases pur
-      JOIN users u ON pur.user_id = u.id
-      LEFT JOIN suppliers sup ON pur.supplier_id = sup.id
-      WHERE pur.id = $1
-    `, [id]);
+    const { supplierId, notes, items } = req.body;
 
-    const p = purRes.rows[0];
-    if (!p) {
-      return sendError(res, `Bon d'achat introuvable avec l'id ${id}`, 404);
+    if (!supplierId || isNaN(Number(supplierId)) || Number(supplierId) <= 0) {
+      return sendError(res, "Veuillez sélectionner un fournisseur pour créer un bon d'achat en attente", 400);
     }
 
-    const itemsRes = await query(`
-      SELECT pi.id, pi.product_id, prod.name as product_name, prod.reference as product_reference,
-             prod.brand as product_brand, prod.unit as product_unit, prod.box_size as product_box_size,
-             prod.purchase_price as current_product_purchase_price,
-             pi.quantity, pi.unit_price, pi.subtotal, pi.update_product_price
-      FROM purchase_items pi
-      JOIN products prod ON pi.product_id = prod.id
-      WHERE pi.purchase_id = $1
-      ORDER BY pi.id ASC
-    `, [p.id]);
-
-    const items = itemsRes.rows.map((i: any) => ({
-      id: i.id,
-      productId: i.product_id,
-      productName: i.product_name,
-      productReference: i.product_reference,
-      productBrand: i.product_brand || '',
-      productUnit: i.product_unit || 'PIECE',
-      productBoxSize: Number(i.product_box_size || 0),
-      currentProductPurchasePrice: Number(i.current_product_purchase_price || 0),
-      quantity: Number(i.quantity),
-      unitPrice: Number(i.unit_price),
-      subtotal: Number(i.subtotal),
-      updateProductPrice: Boolean(i.update_product_price),
-    }));
-
-    return sendSuccess(res, {
-      id: p.id,
-      purchaseNumber: p.purchase_number,
-      supplierInvoiceNumber: p.supplier_invoice_number || '',
-      userId: p.user_id,
-      userName: p.user_name,
-      createdById: p.user_id,
-      createdByName: p.user_name,
-      supplierId: p.supplier_id,
-      supplierName: p.supplier_record_name || p.supplier_name || 'Fournisseur Divers / Comptant',
-      supplierCode: p.supplier_code || '',
-      supplierIsDefault: Boolean(p.supplier_is_default || p.supplier_code === 'FRN-DIVERS'),
-      supplierPhone: p.supplier_phone || p.supplier_record_phone || '',
-      supplierAddress: p.supplier_address || '',
-      supplierRc: p.supplier_rc || '',
-      supplierNif: p.supplier_nif || '',
-      supplierArt: p.supplier_art || '',
-      supplierNis: p.supplier_nis || '',
-      totalAmount: Number(p.total_amount),
-      paidAmount: Number(p.paid_amount || 0),
-      advanceDeducted: Number(p.advance_deducted || 0),
-      remainingAmount: Math.max(0, Number(p.total_amount) - Number(p.paid_amount || 0)),
-      paymentStatus: p.payment_status || (Number(p.paid_amount) >= Number(p.total_amount) ? 'PAID' : 'UNPAID'),
-      status: p.status,
-      notes: p.notes || '',
-      purchaseDate: p.purchase_date || p.created_at,
-      createdAt: p.created_at,
-      updatedAt: p.updated_at,
-      items,
-    });
-  } catch (err: any) {
-    return sendError(res, err.message, 500);
-  }
-});
-
-// POST /api/purchases - Create new purchase, increment stock, optionally update product purchase prices, update Account 401 ledger
-router.post('/', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
-  try {
-    const {
-      supplierId,
-      supplierInvoiceNumber,
-      supplierName,
-      supplierPhone,
-      purchaseDate,
-      notes,
-      items,
-      paymentCondition,
-      downpaymentAmount,
-      paymentMethod,
-      useAdvanceCredit,
-    } = req.body;
-
     if (!items || !Array.isArray(items) || items.length === 0) {
-      return sendError(res, 'Au moins un article est obligatoire pour enregistrer un achat', 400);
+      return sendError(res, "Au moins un article est obligatoire pour créer un bon d'achat", 400);
     }
 
     const txResult = await runTransaction(async (dbClient) => {
-      const purchaseNumber = generatePurchaseNumber();
-
-      // 1. Resolve and lock supplier record (defaulting to FRN-DIVERS if omitted)
-      let targetSupplierId: number | null = supplierId ? Number(supplierId) : null;
-      let supplierRecord: any = null;
-
-      if (targetSupplierId) {
-        const supRes = await dbClient.query(
-          'SELECT id, name, code, phone, current_balance, is_default, active FROM suppliers WHERE id = $1 FOR UPDATE',
-          [targetSupplierId]
-        );
-        supplierRecord = supRes.rows[0];
-        if (!supplierRecord) {
-          throw new Error(`Fournisseur introuvable avec l'id ${targetSupplierId}`);
-        }
-        if (!supplierRecord.active) {
-          throw new Error(`Le fournisseur ${supplierRecord.name} est inactif`);
-        }
-      } else {
-        const defSupRes = await dbClient.query(
-          'SELECT id, name, code, phone, current_balance, is_default, active FROM suppliers WHERE is_default = TRUE LIMIT 1 FOR UPDATE'
-        );
-        if (!defSupRes.rowCount || defSupRes.rowCount === 0) {
-          throw new Error('Aucun fournisseur par défaut (FRN-DIVERS) trouvé. Veuillez sélectionner un fournisseur.');
-        }
-        supplierRecord = defSupRes.rows[0];
-        targetSupplierId = supplierRecord.id;
+      const targetSupplierId = Number(supplierId);
+      const supRes = await dbClient.query(
+        'SELECT id, name, code, phone, active FROM suppliers WHERE id = $1',
+        [targetSupplierId]
+      );
+      const supplierRecord = supRes.rows[0];
+      if (!supplierRecord) {
+        throw new Error(`Fournisseur introuvable avec l'id ${targetSupplierId}`);
+      }
+      if (!supplierRecord.active) {
+        throw new Error(`Le fournisseur ${supplierRecord.name} est inactif`);
       }
 
-      // 2. Validate line items & fetch products in deterministic product_id order
       const uniqueProductIds = Array.from(
         new Set(items.map((it: any) => Number(it.productId)).filter((pid) => !isNaN(pid) && pid > 0))
       ).sort((a, b) => a - b);
@@ -469,27 +905,21 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), as
 
       const productMap = new Map<number, any>();
       for (const pid of uniqueProductIds) {
-        const prodRes = await dbClient.query('SELECT id, name, reference, purchase_price, active FROM products WHERE id = $1 FOR UPDATE', [pid]);
+        const prodRes = await dbClient.query(
+          'SELECT id, name, reference, purchase_price, active FROM products WHERE id = $1',
+          [pid]
+        );
         const prod = prodRes.rows[0];
         if (!prod) {
           throw new Error(`Produit introuvable avec l'identifiant ${pid}`);
         }
         if (!prod.active) {
-          throw new Error(`Le produit "${prod.name}" est archivé et ne peut pas être acheté.`);
+          throw new Error(`Le produit "${prod.name}" est archivé et ne peut pas être commandé.`);
         }
         productMap.set(pid, prod);
       }
 
-      interface NormalizedLine {
-        productId: number;
-        quantity: number;
-        unitPrice: number;
-        subtotal: number;
-        updateProductPrice: boolean;
-      }
-
-      const normalizedLines: NormalizedLine[] = [];
-      const qtyByProductId = new Map<number, number>();
+      const normalizedLines: Array<{ productId: number; quantity: number; unitPrice: number; subtotal: number }> = [];
       let totalAmount = 0;
 
       for (const item of items) {
@@ -506,253 +936,91 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), as
           ? Number(item.unitPrice)
           : Number(prod.purchase_price || 0);
         if (isNaN(unitPrice) || unitPrice < 0) {
-          throw new Error(`Prix d'achat unitaire invalide pour ${prod.name}`);
+          throw new Error(`Prix unitaire invalide pour ${prod.name}`);
         }
 
         const subtotal = Math.round(qty * unitPrice * 100) / 100;
-        const updateProductPrice = Boolean(item.updateProductPrice);
-        normalizedLines.push({ productId: pid, quantity: qty, unitPrice, subtotal, updateProductPrice });
-        qtyByProductId.set(pid, (qtyByProductId.get(pid) || 0) + qty);
+        normalizedLines.push({ productId: pid, quantity: qty, unitPrice, subtotal });
         totalAmount += subtotal;
       }
 
       totalAmount = Math.round(totalAmount * 100) / 100;
-
-      // 3. Payment & advance credit calculation (with strict FRN-DIVERS backend enforcement)
-      const isDefaultSupplier = Boolean(supplierRecord.is_default);
-      const prevBal = Number(supplierRecord.current_balance || 0);
-
-      let advanceDeducted = 0;
-      let isOptedOut = false;
-      let availableAdvance = 0;
-      let cashPaid = 0;
-
-      if (isDefaultSupplier) {
-        if (paymentCondition && paymentCondition !== 'FULL_CASH') {
-          throw new Error('Les achats auprès du Fournisseur Divers / Comptant (FRN-DIVERS) doivent être obligatoirement réglés au comptant (FULL_CASH). Aucun crédit, acompte ou avance n\'est autorisé.');
-        }
-        if (downpaymentAmount !== undefined && downpaymentAmount !== null && downpaymentAmount !== '') {
-          const numDown = Number(downpaymentAmount);
-          if (isNaN(numDown) || Math.abs(numDown - totalAmount) > 0.01) {
-            throw new Error(`Pour le Fournisseur Divers / Comptant (FRN-DIVERS), le montant payé doit correspondre exactement au total (${totalAmount.toFixed(2)} DA) sans crédit ni trop-perçu.`);
-          }
-        }
-        advanceDeducted = 0;
-        cashPaid = totalAmount;
-      } else {
-        availableAdvance = prevBal < 0 ? Math.abs(prevBal) : 0;
-
-        if (availableAdvance > 0) {
-          if (useAdvanceCredit === false) {
-            isOptedOut = true;
-            advanceDeducted = 0;
-          } else {
-            advanceDeducted = Math.min(totalAmount, availableAdvance);
-          }
-        }
-
-        const netRemaining = Math.max(0, Math.round((totalAmount - advanceDeducted) * 100) / 100);
-
-        if (advanceDeducted > 0 && netRemaining === 0) {
-          cashPaid = 0;
-        } else if (paymentCondition === 'CREDIT') {
-          cashPaid = 0;
-        } else if (paymentCondition === 'PARTIAL_DOWNPAYMENT') {
-          const reqDown = Number(downpaymentAmount);
-          if (isNaN(reqDown) || reqDown < 0) {
-            throw new Error("Le montant de l'acompte doit être supérieur ou égal à 0");
-          }
-          cashPaid = Math.max(0, Math.min(netRemaining, reqDown));
-        } else {
-          cashPaid = netRemaining;
-        }
-      }
-
-      const paidAmount = Math.round((advanceDeducted + cashPaid) * 100) / 100;
-      let paymentStatus = 'PAID';
-      if (paidAmount <= 0 && totalAmount > 0) {
-        paymentStatus = 'UNPAID';
-      } else if (paidAmount < totalAmount - 0.001) {
-        paymentStatus = 'PARTIALLY_PAID';
-      }
-
-      // 4. Lock/upsert stock and increment physical_quantity in ascending product_id order
-      const finalSupplierName = (supplierName && !isDefaultSupplier ? String(supplierName).trim() : '') || supplierRecord.name;
-      const finalSupplierPhone = supplierPhone !== undefined && supplierPhone !== null && String(supplierPhone).trim()
-        ? String(supplierPhone).trim()
-        : (supplierRecord.phone || '');
-      const cleanExternalRef = supplierInvoiceNumber ? String(supplierInvoiceNumber).trim() : null;
+      const purchaseNumber = generatePurchaseNumber();
       const cleanNotes = notes ? String(notes).trim() : null;
 
-      for (const pid of uniqueProductIds) {
-        const addedQty = qtyByProductId.get(pid) || 0;
-        const stockRes = await dbClient.query('SELECT id, physical_quantity FROM stock WHERE product_id = $1 FOR UPDATE', [pid]);
-        if (stockRes.rows[0]) {
-          await dbClient.query(
-            'UPDATE stock SET physical_quantity = physical_quantity + $1, updated_at = NOW() WHERE id = $2',
-            [addedQty, stockRes.rows[0].id]
-          );
-        } else {
-          await dbClient.query(
-            'INSERT INTO stock (product_id, physical_quantity) VALUES ($1, $2)',
-            [pid, addedQty]
-          );
-        }
-
-        const movNote = cleanExternalRef
-          ? `Achat fournisseur ${finalSupplierName} (Réf BL/Fact: ${cleanExternalRef})`
-          : `Achat fournisseur ${finalSupplierName}`;
-        await dbClient.query(`
-          INSERT INTO stock_movements (product_id, movement_type, quantity_change, reference, notes)
-          VALUES ($1, 'PURCHASE', $2, $3, $4)
-        `, [pid, addedQty, purchaseNumber, movNote]);
-      }
-
-      // 5. Create Purchase record & Purchase Items
-      const formattedPurchaseDate = normalizePurchaseDate(purchaseDate);
       const purInsertRes = await dbClient.query(`
         INSERT INTO purchases (
           purchase_number, supplier_invoice_number, user_id, supplier_id,
           supplier_name, supplier_phone, total_amount, paid_amount, advance_deducted, payment_status,
           status, notes, purchase_date, created_at, updated_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'COMPLETED', $11, COALESCE($12::timestamptz, NOW()), NOW(), NOW())
+        ) VALUES ($1, NULL, $2, $3, $4, $5, $6, 0, 0, 'NOT_DUE', 'PENDING', $7, NOW(), NOW(), NOW())
         RETURNING id
       `, [
         purchaseNumber,
-        cleanExternalRef,
         req.user ? req.user.id : 1,
         targetSupplierId,
-        finalSupplierName,
-        finalSupplierPhone,
+        supplierRecord.name,
+        supplierRecord.phone || '',
         totalAmount,
-        paidAmount,
-        advanceDeducted,
-        paymentStatus,
         cleanNotes,
-        formattedPurchaseDate,
       ]);
       const purchaseId = purInsertRes.rows[0].id;
 
-      const priceUpdates: Array<{ productId: number; productName: string; oldPrice: number; newPrice: number }> = [];
       for (const line of normalizedLines) {
         await dbClient.query(`
           INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_price, subtotal, update_product_price)
-          VALUES ($1, $2, $3, $4, $5, $6)
-        `, [purchaseId, line.productId, line.quantity, line.unitPrice, line.subtotal, line.updateProductPrice]);
-
-        if (line.updateProductPrice) {
-          const prod = productMap.get(line.productId);
-          const oldPrice = Number(prod.purchase_price || 0);
-          if (Math.abs(line.unitPrice - oldPrice) > 0.0001) {
-            await dbClient.query(
-              'UPDATE products SET purchase_price = $1, updated_at = NOW() WHERE id = $2',
-              [line.unitPrice, line.productId]
-            );
-            prod.purchase_price = line.unitPrice;
-            priceUpdates.push({
-              productId: line.productId,
-              productName: prod.name,
-              oldPrice,
-              newPrice: line.unitPrice,
-            });
-          }
-        }
-      }
-
-      // 6. Account 401 Supplier Ledger Entries
-      if (targetSupplierId) {
-        const afterCreditBal = Math.round((prevBal + totalAmount) * 100) / 100;
-        let purchaseDesc = `Bon d'achat ${purchaseNumber}`;
-        if (cleanExternalRef) {
-          purchaseDesc += ` (Réf: ${cleanExternalRef})`;
-        }
-        if (advanceDeducted > 0) {
-          purchaseDesc += ` (Imputation avance: ${advanceDeducted.toFixed(2)} DA)`;
-        }
-
-        await dbClient.query(`
-          INSERT INTO supplier_transactions (
-            supplier_id, type, reference_type, reference_id,
-            debit, credit, running_balance, description, transaction_date, created_by, created_at
-          ) VALUES ($1, 'PURCHASE', 'PURCHASE', $2, 0, $3, $4, $5, COALESCE($6::timestamptz, NOW()), $7, NOW())
-        `, [
-          targetSupplierId,
-          purchaseId,
-          totalAmount,
-          afterCreditBal,
-          purchaseDesc,
-          formattedPurchaseDate,
-          req.user?.id || 1,
-        ]);
-
-        let finalSupplierBalance = afterCreditBal;
-
-        if (cashPaid > 0) {
-          finalSupplierBalance = Math.round((afterCreditBal - cashPaid) * 100) / 100;
-          const payNumber = generatePaymentNumber();
-
-          const payInsertRes = await dbClient.query(`
-            INSERT INTO supplier_payments (
-              payment_number, supplier_id, amount, payment_method,
-              reference_number, payment_date, notes, created_by, created_at
-            ) VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()), $7, $8, NOW())
-            RETURNING id
-          `, [
-            payNumber,
-            targetSupplierId,
-            cashPaid,
-            paymentMethod || 'CASH',
-            purchaseNumber,
-            formattedPurchaseDate,
-            `Règlement achat ${purchaseNumber}`,
-            req.user?.id || 1,
-          ]);
-          const paymentId = payInsertRes.rows[0].id;
-
-          const payTxRes = await dbClient.query(`
-            INSERT INTO supplier_transactions (
-              supplier_id, type, reference_type, reference_id,
-              debit, credit, running_balance, description, transaction_date, created_by, created_at
-            ) VALUES ($1, 'PAYMENT', 'SUPPLIER_PAYMENT', $2, $3, 0, $4, $5, COALESCE($6::timestamptz, NOW()), $7, NOW())
-            RETURNING id
-          `, [
-            targetSupplierId,
-            paymentId,
-            cashPaid,
-            finalSupplierBalance,
-            `Règlement ${paymentMethod || 'CASH'} achat ${purchaseNumber}`,
-            formattedPurchaseDate,
-            req.user?.id || 1,
-          ]);
-          const payTxId = payTxRes.rows[0].id;
-
-          await dbClient.query('UPDATE supplier_payments SET transaction_id = $1 WHERE id = $2', [payTxId, paymentId]);
-          await dbClient.query(`
-            INSERT INTO supplier_payment_allocations (payment_id, purchase_id, allocated_amount)
-            VALUES ($1, $2, $3)
-          `, [paymentId, purchaseId, cashPaid]);
-        }
-
-        await dbClient.query('UPDATE suppliers SET current_balance = $1, updated_at = NOW() WHERE id = $2', [
-          isDefaultSupplier ? 0 : finalSupplierBalance,
-          targetSupplierId,
-        ]);
+          VALUES ($1, $2, $3, $4, $5, FALSE)
+        `, [purchaseId, line.productId, line.quantity, line.unitPrice, line.subtotal]);
       }
 
       return {
         id: purchaseId,
         purchaseNumber,
+        supplierName: supplierRecord.name,
+        lineCount: normalizedLines.length,
         totalAmount,
-        paidAmount,
-        advanceDeducted,
-        paymentStatus,
-        purchaseDate: formattedPurchaseDate,
-        supplierId: targetSupplierId,
-        supplierName: finalSupplierName,
-        isOptedOut,
-        availableAdvance,
-        priceUpdates,
       };
+    });
+
+    await logAudit(
+      req.user,
+      'PURCHASE_ORDER_CREATED',
+      'PURCHASE',
+      txResult.id,
+      `Création bon d'achat en attente ${txResult.purchaseNumber} auprès de ${txResult.supplierName} (${txResult.lineCount} ligne(s), Total indicatif: ${txResult.totalAmount} DZD)`
+    );
+
+    const fullPurchase = await fetchFullPurchaseById(txResult.id);
+    return sendSuccess(res, fullPurchase, "Bon d'achat créé en attente avec succès", 201);
+  } catch (err: any) {
+    return sendError(res, err.message, 400);
+  }
+});
+
+// GET /api/purchases/:id - Single purchase details
+router.get('/:id', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const fullPurchase = await fetchFullPurchaseById(id);
+    if (!fullPurchase) {
+      return sendError(res, `Bon d'achat introuvable avec l'id ${id}`, 404);
+    }
+    return sendSuccess(res, fullPurchase);
+  } catch (err: any) {
+    return sendError(res, err.message, 500);
+  }
+});
+
+// POST /api/purchases - Create new purchase, increment stock, optionally update product purchase prices, update Account 401 ledger
+router.post('/', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
+  try {
+    const { items } = req.body;
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return sendError(res, 'Au moins un article est obligatoire pour enregistrer un achat', 400);
+    }
+
+    const txResult = await runTransaction(async (dbClient) => {
+      return applyPurchaseReception(dbClient, req.user, req.body);
     });
 
     await logAudit(
@@ -783,77 +1051,280 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), as
       );
     }
 
-    // Return full purchase object
-    const fullRes = await query(`
-      SELECT pur.id, pur.purchase_number, pur.supplier_invoice_number,
-             pur.user_id, u.full_name as user_name,
-             pur.supplier_id, sup.name as supplier_record_name, sup.code as supplier_code,
-             sup.address as supplier_address, sup.rc as supplier_rc, sup.nif as supplier_nif,
-             sup.art as supplier_art, sup.nis as supplier_nis, sup.is_default as supplier_is_default,
-             pur.supplier_name, pur.supplier_phone,
-             pur.total_amount, pur.paid_amount, pur.advance_deducted, pur.payment_status, pur.status,
-             pur.notes, COALESCE(pur.purchase_date, pur.created_at) as purchase_date, pur.created_at, pur.updated_at
-      FROM purchases pur
-      JOIN users u ON pur.user_id = u.id
-      LEFT JOIN suppliers sup ON pur.supplier_id = sup.id
-      WHERE pur.id = $1
-    `, [txResult.id]);
+    const fullPurchase = await fetchFullPurchaseById(txResult.id);
+    return sendSuccess(res, fullPurchase, "Bon d'achat enregistré avec succès", 201);
+  } catch (err: any) {
+    return sendError(res, err.message, 400);
+  }
+});
 
-    const p = fullRes.rows[0];
-    const itemsRes = await query(`
-      SELECT pi.id, pi.product_id, prod.name as product_name, prod.reference as product_reference,
-             prod.brand as product_brand, prod.unit as product_unit, prod.box_size as product_box_size,
-             prod.purchase_price as current_product_purchase_price,
-             pi.quantity, pi.unit_price, pi.subtotal, pi.update_product_price
-      FROM purchase_items pi
-      JOIN products prod ON pi.product_id = prod.id
-      WHERE pi.purchase_id = $1
-      ORDER BY pi.id ASC
-    `, [txResult.id]);
+// PUT /api/purchases/:id/order - Edit pre-reception bon (PENDING or CONFIRMED, no stock/ledger effect)
+router.put('/:id/order', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const { supplierId, notes, items } = req.body;
 
-    return sendSuccess(res, {
-      id: p.id,
-      purchaseNumber: p.purchase_number,
-      supplierInvoiceNumber: p.supplier_invoice_number || '',
-      userId: p.user_id,
-      userName: p.user_name,
-      createdById: p.user_id,
-      createdByName: p.user_name,
-      supplierId: p.supplier_id,
-      supplierName: p.supplier_record_name || p.supplier_name,
-      supplierCode: p.supplier_code || '',
-      supplierIsDefault: Boolean(p.supplier_is_default),
-      supplierPhone: p.supplier_phone || '',
-      supplierAddress: p.supplier_address || '',
-      supplierRc: p.supplier_rc || '',
-      supplierNif: p.supplier_nif || '',
-      supplierArt: p.supplier_art || '',
-      supplierNis: p.supplier_nis || '',
-      totalAmount: Number(p.total_amount),
-      paidAmount: Number(p.paid_amount || 0),
-      advanceDeducted: Number(p.advance_deducted || 0),
-      remainingAmount: Math.max(0, Number(p.total_amount) - Number(p.paid_amount || 0)),
-      paymentStatus: p.payment_status,
-      status: p.status,
-      notes: p.notes || '',
-      purchaseDate: p.purchase_date || p.created_at,
-      createdAt: p.created_at,
-      updatedAt: p.updated_at,
-      items: itemsRes.rows.map((i: any) => ({
-        id: i.id,
-        productId: i.product_id,
-        productName: i.product_name,
-        productReference: i.product_reference,
-        productBrand: i.product_brand || '',
-        productUnit: i.product_unit || 'PIECE',
-        productBoxSize: Number(i.product_box_size || 0),
-        currentProductPurchasePrice: Number(i.current_product_purchase_price || 0),
-        quantity: Number(i.quantity),
-        unitPrice: Number(i.unit_price),
-        subtotal: Number(i.subtotal),
-        updateProductPrice: Boolean(i.update_product_price),
-      })),
-    }, "Bon d'achat enregistré avec succès", 201);
+    const existingRes = await query('SELECT id, status, purchase_number FROM purchases WHERE id = $1', [id]);
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      return sendError(res, `Bon d'achat introuvable avec l'id ${id}`, 404);
+    }
+    if (!isPreReceptionStatus(existing.status)) {
+      return sendError(res, "Seuls les bons d'achat en attente ou confirmés peuvent être modifiés via l'éditeur de commande", 400);
+    }
+    if (!supplierId || isNaN(Number(supplierId)) || Number(supplierId) <= 0) {
+      return sendError(res, 'Veuillez sélectionner un fournisseur actif', 400);
+    }
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return sendError(res, "Au moins un article est obligatoire dans le bon d'achat", 400);
+    }
+
+    const txResult = await runTransaction(async (dbClient) => {
+      const lockRes = await dbClient.query('SELECT * FROM purchases WHERE id = $1 FOR UPDATE', [id]);
+      const locked = lockRes.rows[0];
+      if (!locked) {
+        throw new Error(`Bon d'achat introuvable avec l'id ${id}`);
+      }
+      if (!isPreReceptionStatus(locked.status)) {
+        throw new Error("Ce bon d'achat ne peut plus être modifié comme commande (déjà réceptionné ou annulé)");
+      }
+
+      const targetSupplierId = Number(supplierId);
+      const supRes = await dbClient.query(
+        'SELECT id, name, code, phone, active FROM suppliers WHERE id = $1',
+        [targetSupplierId]
+      );
+      const supplierRecord = supRes.rows[0];
+      if (!supplierRecord) {
+        throw new Error(`Fournisseur introuvable avec l'id ${targetSupplierId}`);
+      }
+      if (!supplierRecord.active) {
+        throw new Error(`Le fournisseur ${supplierRecord.name} est inactif`);
+      }
+
+      const uniqueProductIds = Array.from(
+        new Set(items.map((it: any) => Number(it.productId)).filter((pid) => !isNaN(pid) && pid > 0))
+      ).sort((a, b) => a - b);
+
+      if (uniqueProductIds.length === 0) {
+        throw new Error('Produits invalides dans la liste des articles');
+      }
+
+      const productMap = new Map<number, any>();
+      for (const pid of uniqueProductIds) {
+        const prodRes = await dbClient.query(
+          'SELECT id, name, reference, purchase_price, active FROM products WHERE id = $1',
+          [pid]
+        );
+        const prod = prodRes.rows[0];
+        if (!prod) {
+          throw new Error(`Produit introuvable avec l'identifiant ${pid}`);
+        }
+        if (!prod.active) {
+          throw new Error(`Le produit "${prod.name}" est archivé et ne peut pas être commandé.`);
+        }
+        productMap.set(pid, prod);
+      }
+
+      const normalizedLines: Array<{ productId: number; quantity: number; unitPrice: number; subtotal: number }> = [];
+      let totalAmount = 0;
+
+      for (const item of items) {
+        const pid = Number(item.productId);
+        const prod = productMap.get(pid);
+        if (!prod) {
+          throw new Error(`Produit introuvable avec l'identifiant ${item.productId}`);
+        }
+        const qty = Number(item.quantity);
+        if (!Number.isInteger(qty) || qty <= 0) {
+          throw new Error(`Quantité invalide pour ${prod.name} : doit être un entier strictement positif`);
+        }
+        const unitPrice = item.unitPrice !== undefined && item.unitPrice !== null && item.unitPrice !== ''
+          ? Number(item.unitPrice)
+          : Number(prod.purchase_price || 0);
+        if (isNaN(unitPrice) || unitPrice < 0) {
+          throw new Error(`Prix unitaire invalide pour ${prod.name}`);
+        }
+
+        const subtotal = Math.round(qty * unitPrice * 100) / 100;
+        normalizedLines.push({ productId: pid, quantity: qty, unitPrice, subtotal });
+        totalAmount += subtotal;
+      }
+
+      totalAmount = Math.round(totalAmount * 100) / 100;
+      const cleanNotes = notes !== undefined ? (notes ? String(notes).trim() : null) : locked.notes;
+
+      await dbClient.query('DELETE FROM purchase_items WHERE purchase_id = $1', [id]);
+      for (const line of normalizedLines) {
+        await dbClient.query(`
+          INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_price, subtotal, update_product_price)
+          VALUES ($1, $2, $3, $4, $5, FALSE)
+        `, [id, line.productId, line.quantity, line.unitPrice, line.subtotal]);
+      }
+
+      await dbClient.query(`
+        UPDATE purchases
+        SET supplier_id = $1,
+            supplier_name = $2,
+            supplier_phone = $3,
+            notes = $4,
+            total_amount = $5,
+            updated_at = NOW()
+        WHERE id = $6
+      `, [
+        targetSupplierId,
+        supplierRecord.name,
+        supplierRecord.phone || '',
+        cleanNotes,
+        totalAmount,
+        id,
+      ]);
+
+      return {
+        purchaseNumber: locked.purchase_number,
+        supplierName: supplierRecord.name,
+        lineCount: normalizedLines.length,
+        totalAmount,
+      };
+    });
+
+    await logAudit(
+      req.user,
+      'PURCHASE_ORDER_MODIFIED',
+      'PURCHASE',
+      id,
+      `Modification commande ${txResult.purchaseNumber} (${txResult.supplierName}, ${txResult.lineCount} ligne(s), Total indicatif: ${txResult.totalAmount} DZD)`
+    );
+
+    const fullPurchase = await fetchFullPurchaseById(id);
+    return sendSuccess(res, fullPurchase, "Bon d'achat modifié avec succès");
+  } catch (err: any) {
+    return sendError(res, err.message, 400);
+  }
+});
+
+// POST /api/purchases/:id/confirm - Confirm a PENDING bon (sets CONFIRMED + confirmed_at, no stock/ledger effect)
+router.post('/:id/confirm', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const existingRes = await query('SELECT id, status, purchase_number FROM purchases WHERE id = $1', [id]);
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      return sendError(res, `Bon d'achat introuvable avec l'id ${id}`, 404);
+    }
+    if (existing.status !== 'PENDING') {
+      return sendError(res, "Seul un bon d'achat en attente peut être confirmé", 400);
+    }
+
+    const purchaseNumber = await runTransaction(async (dbClient) => {
+      const lockRes = await dbClient.query('SELECT id, status, purchase_number FROM purchases WHERE id = $1 FOR UPDATE', [id]);
+      const locked = lockRes.rows[0];
+      if (!locked || locked.status !== 'PENDING') {
+        throw new Error("Seul un bon d'achat en attente peut être confirmé");
+      }
+      const lineCountRes = await dbClient.query('SELECT COUNT(*)::int AS cnt FROM purchase_items WHERE purchase_id = $1', [id]);
+      if (Number(lineCountRes.rows[0]?.cnt || 0) <= 0) {
+        throw new Error("Impossible de confirmer un bon d'achat sans article");
+      }
+
+      await dbClient.query(`
+        UPDATE purchases
+        SET status = 'CONFIRMED', confirmed_at = NOW(), updated_at = NOW()
+        WHERE id = $1
+      `, [id]);
+
+      return locked.purchase_number;
+    });
+
+    await logAudit(
+      req.user,
+      'PURCHASE_ORDER_CONFIRMED',
+      'PURCHASE',
+      id,
+      `Confirmation de la commande ${purchaseNumber}`
+    );
+
+    const fullPurchase = await fetchFullPurchaseById(id);
+    return sendSuccess(res, fullPurchase, "Commande confirmée avec succès");
+  } catch (err: any) {
+    return sendError(res, err.message, 400);
+  }
+});
+
+// POST /api/purchases/:id/receive - Receive a PENDING or CONFIRMED bon (applies stock, ledger, payment, catalog prices)
+router.post('/:id/receive', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const { items } = req.body;
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return sendError(res, 'Au moins un article est obligatoire pour réceptionner un bon d\'achat', 400);
+    }
+
+    const existingRes = await query('SELECT id, status FROM purchases WHERE id = $1', [id]);
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      return sendError(res, `Bon d'achat introuvable avec l'id ${id}`, 404);
+    }
+    if (!isPreReceptionStatus(existing.status)) {
+      return sendError(res, "Ce bon d'achat a déjà été réceptionné ou annulé", 400);
+    }
+
+    const txResult = await runTransaction(async (dbClient) => {
+      const lockRes = await dbClient.query('SELECT * FROM purchases WHERE id = $1 FOR UPDATE', [id]);
+      const locked = lockRes.rows[0];
+      if (!locked) {
+        throw new Error(`Bon d'achat introuvable avec l'id ${id}`);
+      }
+      if (!isPreReceptionStatus(locked.status)) {
+        throw new Error("Ce bon d'achat a déjà été réceptionné ou annulé");
+      }
+
+      return applyPurchaseReception(
+        dbClient,
+        req.user,
+        {
+          ...req.body,
+          supplierId: req.body.supplierId !== undefined && req.body.supplierId !== null
+            ? req.body.supplierId
+            : locked.supplier_id,
+        },
+        {
+          existingPurchaseId: id,
+          purchaseNumber: locked.purchase_number,
+        }
+      );
+    });
+
+    await logAudit(
+      req.user,
+      'PURCHASE_ORDER_RECEIVED',
+      'PURCHASE',
+      txResult.id,
+      `Réception bon d'achat ${txResult.purchaseNumber} auprès de ${txResult.supplierName} (Total: ${txResult.totalAmount} DZD, Payé: ${txResult.paidAmount} DZD, Statut: ${txResult.paymentStatus})`
+    );
+
+    if (txResult.isOptedOut) {
+      await logAudit(
+        req.user,
+        'PURCHASE_ADVANCE_OPT_OUT',
+        'PURCHASE',
+        txResult.id,
+        `L'avance disponible de ${txResult.availableAdvance.toFixed(2)} DZD n'a pas été appliquée sur l'achat ${txResult.purchaseNumber} pour ${txResult.supplierName}`
+      );
+    }
+
+    for (const pu of txResult.priceUpdates) {
+      await logAudit(
+        req.user,
+        'PRODUCT_PRICE_UPDATED',
+        'PRODUCT',
+        pu.productId,
+        `Prix d'achat mis à jour via réception ${txResult.purchaseNumber} pour ${pu.productName} (${pu.oldPrice} DZD -> ${pu.newPrice} DZD)`
+      );
+    }
+
+    const fullPurchase = await fetchFullPurchaseById(txResult.id);
+    return sendSuccess(res, fullPurchase, "Bon d'achat réceptionné et stock mis à jour avec succès");
   } catch (err: any) {
     return sendError(res, err.message, 400);
   }
@@ -873,6 +1344,9 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
     if (currentPurchase.status === 'CANCELLED') {
       return sendError(res, "Impossible de modifier un bon d'achat annulé", 400);
     }
+    if (currentPurchase.status !== 'COMPLETED') {
+      return sendError(res, "Ce bon d'achat n'est pas encore réceptionné. Utilisez la modification de commande.", 400);
+    }
 
     const updatedResult = await runTransaction(async (dbClient) => {
       const lockRes = await dbClient.query('SELECT * FROM purchases WHERE id = $1 FOR UPDATE', [id]);
@@ -882,6 +1356,9 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
       }
       if (lockedPurchase.status === 'CANCELLED') {
         throw new Error("Impossible de modifier un bon d'achat annulé");
+      }
+      if (lockedPurchase.status !== 'COMPLETED') {
+        throw new Error("Ce bon d'achat n'est pas encore réceptionné. Utilisez la modification de commande.");
       }
 
       const revRef = `${lockedPurchase.purchase_number}-REV-${Date.now().toString().slice(-6)}`;
@@ -1267,7 +1744,7 @@ router.put('/:id', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), 
   }
 });
 
-// POST /api/purchases/:id/cancel - Cancel completed purchase (ADMIN / MANAGER only)
+// POST /api/purchases/:id/cancel - Cancel completed or pre-reception purchase (ADMIN / MANAGER only)
 router.post('/:id/cancel', authenticate, requireRole('ADMIN', 'MANAGER'), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
@@ -1280,11 +1757,19 @@ router.post('/:id/cancel', authenticate, requireRole('ADMIN', 'MANAGER'), async 
       return sendError(res, "Ce bon d'achat est déjà annulé", 400);
     }
 
-    await runTransaction(async (dbClient) => {
+    const wasPreReception = await runTransaction(async (dbClient) => {
       const lockPurRes = await dbClient.query('SELECT * FROM purchases WHERE id = $1 FOR UPDATE', [id]);
       const lockedPurchase = lockPurRes.rows[0];
       if (!lockedPurchase || lockedPurchase.status === 'CANCELLED') {
         throw new Error("Ce bon d'achat est déjà annulé");
+      }
+
+      if (isPreReceptionStatus(lockedPurchase.status)) {
+        await dbClient.query(
+          "UPDATE purchases SET status = 'CANCELLED', payment_status = 'CANCELLED', updated_at = NOW() WHERE id = $1",
+          [id]
+        );
+        return true;
       }
 
       // 1. Aggregate purchase items by product_id and pre-validate stock >= quantity for every product
@@ -1395,9 +1880,14 @@ router.post('/:id/cancel', authenticate, requireRole('ADMIN', 'MANAGER'), async 
       // 4. Remove allocations and mark purchase cancelled
       await dbClient.query('DELETE FROM supplier_payment_allocations WHERE purchase_id = $1', [id]);
       await dbClient.query("UPDATE purchases SET status = 'CANCELLED', payment_status = 'CANCELLED', updated_at = NOW() WHERE id = $1", [id]);
+      return false;
     });
 
-    await logAudit(req.user, 'PURCHASE_CANCELLED', 'PURCHASE', id, `Annulation bon d'achat ${currentPurchase.purchase_number} et contre-passation stock/compte fournisseur`);
+    if (wasPreReception) {
+      await logAudit(req.user, 'PURCHASE_ORDER_CANCELLED', 'PURCHASE', id, `Annulation commande ${currentPurchase.purchase_number} (avant réception)`);
+    } else {
+      await logAudit(req.user, 'PURCHASE_CANCELLED', 'PURCHASE', id, `Annulation bon d'achat ${currentPurchase.purchase_number} et contre-passation stock/compte fournisseur`);
+    }
     return sendSuccess(res, { id, status: 'CANCELLED', paymentStatus: 'CANCELLED' }, "Bon d'achat annulé avec succès");
   } catch (err: any) {
     return sendError(res, err.message, 400);
@@ -1413,8 +1903,8 @@ router.delete('/:id', authenticate, requireRole('ADMIN', 'MANAGER'), async (req:
     if (!currentPurchase) {
       return sendError(res, `Bon d'achat introuvable avec l'id ${id}`, 404);
     }
-    if (currentPurchase.status === 'COMPLETED') {
-      return sendError(res, "Impossible de supprimer définitivement un achat actif. Veuillez d'abord l'annuler.", 400);
+    if (currentPurchase.status !== 'CANCELLED') {
+      return sendError(res, "Impossible de supprimer définitivement un bon d'achat actif. Veuillez d'abord l'annuler.", 400);
     }
 
     await runTransaction(async (dbClient) => {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
-import { useRouter } from 'vue-router';
-import type { Purchase } from '../../types';
+import { useRoute, useRouter } from 'vue-router';
+import type { Purchase, PurchaseStatus, PurchaseStatusCounts } from '../../types';
 import type { ComputedPeriodRange } from '../../utils/periodNavigator';
 import { purchaseService } from '../../services/purchase.service';
 import { useAuthStore } from '../../stores/auth.store';
@@ -16,6 +16,7 @@ import PurchaseEditModal from '../../components/purchases/PurchaseEditModal.vue'
 import PurchaseOrderDocument from '../../components/purchases/PurchaseOrderDocument.vue';
 import ReceptionSlipDocument from '../../components/purchases/ReceptionSlipDocument.vue';
 
+const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 
@@ -25,6 +26,7 @@ const exporting = ref(false);
 const errorBanner = ref('');
 
 const searchQuery = ref('');
+const statusFilter = ref<'' | PurchaseStatus>('');
 const paymentStatusFilter = ref('');
 const activeRange = ref<ComputedPeriodRange | null>(null);
 const page = ref(1);
@@ -32,24 +34,54 @@ const limit = ref(25);
 const total = ref(0);
 const totalPages = ref(1);
 
+const statusCounts = ref<PurchaseStatusCounts>({
+  all: 0,
+  PENDING: 0,
+  CONFIRMED: 0,
+  COMPLETED: 0,
+  CANCELLED: 0,
+});
+
 // Modals
 const selectedPurchase = ref<Purchase | null>(null);
 const showDetailModal = ref(false);
 const showEditModal = ref(false);
 const showPurchaseOrderDoc = ref(false);
 const showReceptionSlipDoc = ref(false);
+const showConfirmOrderDialog = ref(false);
 const showCancelConfirm = ref(false);
 const showDeleteConfirm = ref(false);
 const actionLoading = ref(false);
 
 const canCancelOrDelete = computed(() => authStore.role === 'ADMIN' || authStore.role === 'MANAGER');
+const showPaymentFilter = computed(() => statusFilter.value === '' || statusFilter.value === 'COMPLETED');
+
+function isPreReception(pur: Purchase | null | undefined): boolean {
+  return Boolean(pur && (pur.status === 'PENDING' || pur.status === 'CONFIRMED'));
+}
 
 let searchTimeout: any = null;
 
+function applyInitialStatusFromQuery() {
+  const qStatus = String(route.query.status || '').toUpperCase();
+  if (qStatus === 'PENDING' || qStatus === 'CONFIRMED' || qStatus === 'COMPLETED' || qStatus === 'CANCELLED') {
+    statusFilter.value = qStatus;
+  }
+}
+
 onMounted(() => {
+  applyInitialStatusFromQuery();
   if (!activeRange.value) {
     fetchPurchases();
   }
+});
+
+watch(statusFilter, (newStatus) => {
+  if (newStatus === 'PENDING' || newStatus === 'CONFIRMED' || newStatus === 'CANCELLED') {
+    paymentStatusFilter.value = '';
+  }
+  page.value = 1;
+  fetchPurchases();
 });
 
 watch(paymentStatusFilter, () => {
@@ -84,7 +116,8 @@ async function fetchPurchases() {
     const res = await purchaseService.getPurchases({
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
-      paymentStatus: paymentStatusFilter.value || undefined,
+      status: statusFilter.value || undefined,
+      paymentStatus: showPaymentFilter.value ? (paymentStatusFilter.value || undefined) : undefined,
       search: searchQuery.value.trim() || undefined,
       page: page.value,
       limit: limit.value,
@@ -93,6 +126,9 @@ async function fetchPurchases() {
     total.value = res.pagination.total;
     totalPages.value = res.pagination.totalPages;
     page.value = res.pagination.page;
+    if (res.counts) {
+      statusCounts.value = res.counts;
+    }
   } catch (err: any) {
     errorBanner.value = err.response?.data?.message || err.message || 'Erreur de chargement des achats';
   } finally {
@@ -106,7 +142,8 @@ async function handleExportCsv() {
     await purchaseService.exportPurchasesCsv({
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
-      paymentStatus: paymentStatusFilter.value || undefined,
+      status: statusFilter.value || undefined,
+      paymentStatus: showPaymentFilter.value ? (paymentStatusFilter.value || undefined) : undefined,
       search: searchQuery.value.trim() || undefined,
     });
   } finally {
@@ -134,10 +171,39 @@ function openPrintReception(pur: Purchase) {
   showReceptionSlipDoc.value = true;
 }
 
+function requestConfirmOrder(pur: Purchase) {
+  selectedPurchase.value = pur;
+  showConfirmOrderDialog.value = true;
+}
+
+async function confirmOrderAction() {
+  if (!selectedPurchase.value) return;
+  actionLoading.value = true;
+  errorBanner.value = '';
+  try {
+    await purchaseService.confirmOrder(selectedPurchase.value.id);
+    showConfirmOrderDialog.value = false;
+    await fetchPurchases();
+  } catch (err: any) {
+    showConfirmOrderDialog.value = false;
+    errorBanner.value = err.response?.data?.message || err.message || "Erreur lors de la confirmation du bon d'achat";
+  } finally {
+    actionLoading.value = false;
+  }
+}
+
 function requestCancel(pur: Purchase) {
   selectedPurchase.value = pur;
   showCancelConfirm.value = true;
 }
+
+const cancelConfirmMessage = computed(() => {
+  if (!selectedPurchase.value) return '';
+  if (isPreReception(selectedPurchase.value)) {
+    return `Confirmez-vous l'annulation de la commande ${selectedPurchase.value.purchaseNumber} ? Aucun mouvement de stock ni écriture comptable n'a encore été généré.`;
+  }
+  return `Confirmez-vous l'annulation de l'achat ${selectedPurchase.value.purchaseNumber} ? Le stock réceptionné sera déduit (bloqué si déjà vendu) et le compte fournisseur sera contre-passé.`;
+});
 
 function requestDelete(pur: Purchase) {
   selectedPurchase.value = pur;
@@ -176,7 +242,9 @@ async function confirmDelete() {
   }
 }
 
-function statusBadgeVariant(pur: Purchase): 'success' | 'warning' | 'danger' | 'neutral' {
+function statusBadgeVariant(pur: Purchase): 'success' | 'warning' | 'danger' | 'neutral' | 'info' {
+  if (pur.status === 'PENDING') return 'neutral';
+  if (pur.status === 'CONFIRMED') return 'info';
   if (pur.status === 'CANCELLED') return 'danger';
   if (pur.paymentStatus === 'PAID') return 'success';
   if (pur.paymentStatus === 'PARTIALLY_PAID') return 'warning';
@@ -184,6 +252,8 @@ function statusBadgeVariant(pur: Purchase): 'success' | 'warning' | 'danger' | '
 }
 
 function statusBadgeLabel(pur: Purchase): string {
+  if (pur.status === 'PENDING') return 'En attente';
+  if (pur.status === 'CONFIRMED') return 'Confirmé';
   if (pur.status === 'CANCELLED') return 'Annulé';
   if (pur.paymentStatus === 'PAID') return 'Payé';
   if (pur.paymentStatus === 'PARTIALLY_PAID') return 'Partiel';
@@ -196,10 +266,11 @@ function statusBadgeLabel(pur: Purchase): string {
     <div class="view-header">
       <div>
         <h1 class="view-title">Achats & Réceptions Fournisseurs</h1>
-        <p class="view-subtitle">Historique des approvisionnements, entrées en stock, bons d'achat et bons de réception</p>
+        <p class="view-subtitle">Historique des approvisionnements, commandes en attente, bons d'achat et bons de réception</p>
       </div>
       <div class="header-actions">
         <AppButton variant="secondary" :loading="exporting" @click="handleExportCsv">Exporter CSV</AppButton>
+        <AppButton variant="secondary" @click="router.push('/purchases/orders/new')">+ Bon d'Achat (Commande)</AppButton>
         <AppButton variant="primary" @click="router.push('/purchases/new')">+ Nouvel Achat</AppButton>
       </div>
     </div>
@@ -207,6 +278,55 @@ function statusBadgeLabel(pur: Purchase): string {
     <div v-if="errorBanner" class="error-banner">{{ errorBanner }}</div>
 
     <AppPeriodNavigator initial-granularity="month" @change="onPeriodChange" />
+
+    <!-- Lifecycle Status Tabs -->
+    <div class="status-tabs-container">
+      <button
+        type="button"
+        class="status-tab-pill"
+        :class="{ active: statusFilter === '' }"
+        @click="statusFilter = ''"
+      >
+        <span>Tous</span>
+        <span class="tab-badge">{{ formatNumber(statusCounts.all) }}</span>
+      </button>
+      <button
+        type="button"
+        class="status-tab-pill"
+        :class="{ active: statusFilter === 'PENDING' }"
+        @click="statusFilter = 'PENDING'"
+      >
+        <span>En attente</span>
+        <span class="tab-badge badge-neutral">{{ formatNumber(statusCounts.PENDING) }}</span>
+      </button>
+      <button
+        type="button"
+        class="status-tab-pill"
+        :class="{ active: statusFilter === 'CONFIRMED' }"
+        @click="statusFilter = 'CONFIRMED'"
+      >
+        <span>Confirmés</span>
+        <span class="tab-badge badge-info">{{ formatNumber(statusCounts.CONFIRMED) }}</span>
+      </button>
+      <button
+        type="button"
+        class="status-tab-pill"
+        :class="{ active: statusFilter === 'COMPLETED' }"
+        @click="statusFilter = 'COMPLETED'"
+      >
+        <span>Réceptionnés</span>
+        <span class="tab-badge badge-success">{{ formatNumber(statusCounts.COMPLETED) }}</span>
+      </button>
+      <button
+        type="button"
+        class="status-tab-pill"
+        :class="{ active: statusFilter === 'CANCELLED' }"
+        @click="statusFilter = 'CANCELLED'"
+      >
+        <span>Annulés</span>
+        <span class="tab-badge badge-danger">{{ formatNumber(statusCounts.CANCELLED) }}</span>
+      </button>
+    </div>
 
     <div class="filter-bar">
       <input
@@ -216,12 +336,11 @@ function statusBadgeLabel(pur: Purchase): string {
         class="search-input"
         @input="onSearchInput"
       />
-      <select v-model="paymentStatusFilter" class="filter-select">
+      <select v-if="showPaymentFilter" v-model="paymentStatusFilter" class="filter-select">
         <option value="">Tous les statuts de paiement</option>
         <option value="PAID">Payé</option>
         <option value="PARTIALLY_PAID">Partiellement payé</option>
         <option value="UNPAID">Non payé (Crédit)</option>
-        <option value="CANCELLED">Annulé</option>
       </select>
     </div>
 
@@ -255,43 +374,82 @@ function statusBadgeLabel(pur: Purchase): string {
               <span v-if="pur.supplierCode" class="sub-text font-mono">{{ pur.supplierCode }}</span>
             </td>
             <td class="text-right font-mono font-bold">{{ formatCurrency(pur.totalAmount) }}</td>
-            <td class="text-right font-mono text-success">{{ formatCurrency(pur.paidAmount) }}</td>
-            <td class="text-right font-mono text-danger">{{ formatCurrency(pur.remainingAmount ?? 0) }}</td>
+            <td class="text-right font-mono" :class="{ 'text-success': !isPreReception(pur) }">
+              {{ isPreReception(pur) ? '—' : formatCurrency(pur.paidAmount) }}
+            </td>
+            <td class="text-right font-mono" :class="{ 'text-danger': !isPreReception(pur) }">
+              {{ isPreReception(pur) ? '—' : formatCurrency(pur.remainingAmount ?? 0) }}
+            </td>
             <td>
               <AppBadge size="sm" :variant="statusBadgeVariant(pur)">
                 {{ statusBadgeLabel(pur) }}
               </AppBadge>
             </td>
             <td class="text-right actions-cell">
-              <AppButton size="sm" variant="ghost" @click="openDetail(pur)">Détails</AppButton>
-              <AppButton size="sm" variant="ghost" @click="openPrintOrder(pur)">Bon d'Achat</AppButton>
-              <AppButton size="sm" variant="ghost" @click="openPrintReception(pur)">Réception</AppButton>
-              <AppButton
-                v-if="pur.status !== 'CANCELLED'"
-                size="sm"
-                variant="secondary"
-                @click="openEdit(pur)"
-              >
-                Modifier
-              </AppButton>
-              <AppButton
-                v-if="canCancelOrDelete && pur.status !== 'CANCELLED'"
-                size="sm"
-                variant="ghost"
-                class="danger-text-btn"
-                @click="requestCancel(pur)"
-              >
-                Annuler
-              </AppButton>
-              <AppButton
-                v-if="canCancelOrDelete && pur.status === 'CANCELLED'"
-                size="sm"
-                variant="ghost"
-                class="danger-text-btn"
-                @click="requestDelete(pur)"
-              >
-                Supprimer
-              </AppButton>
+              <!-- PENDING actions -->
+              <template v-if="pur.status === 'PENDING'">
+                <AppButton size="sm" variant="secondary" @click="router.push(`/purchases/${pur.id}/order`)">Modifier</AppButton>
+                <AppButton size="sm" variant="ghost" @click="openPrintOrder(pur)">Imprimer</AppButton>
+                <AppButton size="sm" variant="secondary" @click="requestConfirmOrder(pur)">Confirmer</AppButton>
+                <AppButton size="sm" variant="ghost" @click="router.push(`/purchases/${pur.id}/receive`)">Réceptionner</AppButton>
+                <AppButton
+                  v-if="canCancelOrDelete"
+                  size="sm"
+                  variant="ghost"
+                  class="danger-text-btn"
+                  @click="requestCancel(pur)"
+                >
+                  Annuler
+                </AppButton>
+              </template>
+
+              <!-- CONFIRMED actions -->
+              <template v-else-if="pur.status === 'CONFIRMED'">
+                <AppButton size="sm" variant="primary" @click="router.push(`/purchases/${pur.id}/receive`)">Réceptionner</AppButton>
+                <AppButton size="sm" variant="secondary" @click="router.push(`/purchases/${pur.id}/order`)">Modifier</AppButton>
+                <AppButton size="sm" variant="ghost" @click="openPrintOrder(pur)">Imprimer</AppButton>
+                <AppButton
+                  v-if="canCancelOrDelete"
+                  size="sm"
+                  variant="ghost"
+                  class="danger-text-btn"
+                  @click="requestCancel(pur)"
+                >
+                  Annuler
+                </AppButton>
+              </template>
+
+              <!-- COMPLETED actions (unchanged) -->
+              <template v-else-if="pur.status === 'COMPLETED'">
+                <AppButton size="sm" variant="ghost" @click="openDetail(pur)">Détails</AppButton>
+                <AppButton size="sm" variant="ghost" @click="openPrintOrder(pur)">Bon d'Achat</AppButton>
+                <AppButton size="sm" variant="ghost" @click="openPrintReception(pur)">Réception</AppButton>
+                <AppButton size="sm" variant="secondary" @click="openEdit(pur)">Modifier</AppButton>
+                <AppButton
+                  v-if="canCancelOrDelete"
+                  size="sm"
+                  variant="ghost"
+                  class="danger-text-btn"
+                  @click="requestCancel(pur)"
+                >
+                  Annuler
+                </AppButton>
+              </template>
+
+              <!-- CANCELLED actions -->
+              <template v-else>
+                <AppButton size="sm" variant="ghost" @click="openDetail(pur)">Détails</AppButton>
+                <AppButton size="sm" variant="ghost" @click="openPrintOrder(pur)">Bon d'Achat</AppButton>
+                <AppButton
+                  v-if="canCancelOrDelete"
+                  size="sm"
+                  variant="ghost"
+                  class="danger-text-btn"
+                  @click="requestDelete(pur)"
+                >
+                  Supprimer
+                </AppButton>
+              </template>
             </td>
           </tr>
         </tbody>
@@ -346,13 +504,21 @@ function statusBadgeLabel(pur: Purchase): string {
 
         <div class="detail-totals">
           <span>Total : <strong class="font-mono">{{ formatCurrency(selectedPurchase.totalAmount) }}</strong></span>
-          <span>Payé : <strong class="font-mono text-success">{{ formatCurrency(selectedPurchase.paidAmount) }}</strong></span>
-          <span>Reste : <strong class="font-mono text-danger">{{ formatCurrency(selectedPurchase.remainingAmount ?? 0) }}</strong></span>
+          <template v-if="!isPreReception(selectedPurchase)">
+            <span>Payé : <strong class="font-mono text-success">{{ formatCurrency(selectedPurchase.paidAmount) }}</strong></span>
+            <span>Reste : <strong class="font-mono text-danger">{{ formatCurrency(selectedPurchase.remainingAmount ?? 0) }}</strong></span>
+          </template>
         </div>
       </div>
       <template #footer>
         <AppButton variant="secondary" @click="showDetailModal = false; showPurchaseOrderDoc = true">Bon d'Achat</AppButton>
-        <AppButton variant="secondary" @click="showDetailModal = false; showReceptionSlipDoc = true">Bon de Réception</AppButton>
+        <AppButton
+          v-if="selectedPurchase?.status === 'COMPLETED'"
+          variant="secondary"
+          @click="showDetailModal = false; showReceptionSlipDoc = true"
+        >
+          Bon de Réception
+        </AppButton>
         <AppButton variant="primary" @click="showDetailModal = false">Fermer</AppButton>
       </template>
     </AppModal>
@@ -362,9 +528,19 @@ function statusBadgeLabel(pur: Purchase): string {
     <ReceptionSlipDocument v-model="showReceptionSlipDoc" :purchase="selectedPurchase" />
 
     <ConfirmDialog
+      v-model="showConfirmOrderDialog"
+      title="Confirmer cette commande ?"
+      :message="`Marquer le bon d'achat ${selectedPurchase?.purchaseNumber} (${selectedPurchase?.supplierName}) comme Confirmé ? Le stock et le compte fournisseur ne seront mis à jour qu'à la réception.`"
+      confirm-text="Confirmer la commande"
+      variant="primary"
+      :loading="actionLoading"
+      @confirm="confirmOrderAction"
+    />
+
+    <ConfirmDialog
       v-model="showCancelConfirm"
       title="Annuler ce Bon d'Achat ?"
-      :message="`Confirmez-vous l'annulation de l'achat ${selectedPurchase?.purchaseNumber} ? Le stock réceptionné sera déduit (bloqué si déjà vendu) et le compte fournisseur sera contre-passé.`"
+      :message="cancelConfirmMessage"
       confirm-text="Annuler l'achat"
       variant="danger"
       :loading="actionLoading"
@@ -414,6 +590,77 @@ function statusBadgeLabel(pur: Purchase): string {
 .header-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.status-tabs-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.status-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+  background-color: #ffffff;
+  border: 1px solid #d4d4d4;
+  color: #525252;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.status-tab-pill:hover {
+  background-color: #f5f5f5;
+  color: #171717;
+}
+
+.status-tab-pill.active {
+  background-color: #171717;
+  color: #ffffff;
+  border-color: #171717;
+}
+
+.tab-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 9999px;
+  background-color: #e5e5e5;
+  color: #262626;
+}
+
+.status-tab-pill.active .tab-badge {
+  background-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.badge-neutral {
+  background-color: #f3f4f6;
+  color: #374151;
+}
+
+.badge-info {
+  background-color: #dbeafe;
+  color: #1d4ed8;
+}
+
+.badge-success {
+  background-color: #dcfce7;
+  color: #15803d;
+}
+
+.badge-danger {
+  background-color: #fee2e2;
+  color: #b91c1c;
 }
 
 .error-banner {

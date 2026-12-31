@@ -270,6 +270,9 @@ router.post('/', authenticate, requireRole('ADMIN', 'MANAGER', 'ACCOUNTANT'), as
           if (purchase.status === 'CANCELLED') {
             throw new Error(`Impossible d'allouer un versement à l'achat annulé #${purchase.purchase_number}`);
           }
+          if (purchase.status !== 'COMPLETED') {
+            throw new Error(`Impossible d'allouer un versement au bon d'achat #${purchase.purchase_number} : seuls les bons d'achat réceptionnés peuvent recevoir une allocation`);
+          }
           if (Number(purchase.supplier_id) !== numSupplierId) {
             throw new Error(`Le bon d'achat ${purchase.purchase_number} n'appartient pas au fournisseur ${supplier.name}`);
           }
