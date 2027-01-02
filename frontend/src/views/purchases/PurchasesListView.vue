@@ -7,7 +7,6 @@ import { purchaseService } from '../../services/purchase.service';
 import { useAuthStore } from '../../stores/auth.store';
 import { formatCurrency, formatDateTime, formatNumber } from '../../utils/formatters';
 import AppButton from '../../components/common/AppButton.vue';
-import AppBadge from '../../components/common/AppBadge.vue';
 import AppModal from '../../components/common/AppModal.vue';
 import AppPagination from '../../components/common/AppPagination.vue';
 import AppPeriodNavigator from '../../components/common/AppPeriodNavigator.vue';
@@ -62,47 +61,48 @@ const showCancelConfirm = ref(false);
 const showDeleteConfirm = ref(false);
 const actionLoading = ref(false);
 
-// Per-row Export dropdown state (teleported to body so table overflow never clips it)
-const openExportMenuPurchase = ref<Purchase | null>(null);
-const exportMenuStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' });
+// Per-row Overflow Menu state (teleported to body so table overflow never clips it)
+const openRowMenuPurchase = ref<Purchase | null>(null);
+const rowMenuStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' });
 const exportingRowId = ref<number | null>(null);
 
-function closeExportMenu() {
-  openExportMenuPurchase.value = null;
+function closeRowMenu() {
+  openRowMenuPurchase.value = null;
 }
 
-function toggleRowExportMenu(pur: Purchase, event: MouseEvent) {
-  if (openExportMenuPurchase.value?.id === pur.id) {
-    closeExportMenu();
+function toggleRowMenu(pur: Purchase, event: MouseEvent) {
+  if (openRowMenuPurchase.value?.id === pur.id) {
+    closeRowMenu();
     return;
   }
   const btn = event.currentTarget as HTMLElement | null;
   if (btn) {
     const rect = btn.getBoundingClientRect();
-    const menuWidth = 195;
+    const menuWidth = 220;
+    const estimatedHeight = pur.status === 'CANCELLED' ? 110 : 210;
     const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
     const spaceBelow = window.innerHeight - rect.bottom;
-    const top = spaceBelow < 110 ? Math.max(8, rect.top - 92) : rect.bottom + 4;
-    exportMenuStyle.value = { top: `${top}px`, left: `${left}px` };
+    const top = spaceBelow < estimatedHeight ? Math.max(8, rect.top - estimatedHeight - 4) : rect.bottom + 6;
+    rowMenuStyle.value = { top: `${top}px`, left: `${left}px` };
   }
-  openExportMenuPurchase.value = pur;
+  openRowMenuPurchase.value = pur;
 }
 
 function onGlobalClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null;
-  if (!target?.closest('.row-export-trigger') && !target?.closest('.row-export-popover')) {
-    closeExportMenu();
+  if (!target?.closest('.row-more-btn') && !target?.closest('.row-actions-popover')) {
+    closeRowMenu();
   }
 }
 
 function onGlobalKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
-    closeExportMenu();
+    closeRowMenu();
   }
 }
 
 async function handleExportRowCsv(pur: Purchase) {
-  closeExportMenu();
+  closeRowMenu();
   exportingRowId.value = pur.id;
   errorBanner.value = '';
   try {
@@ -115,7 +115,7 @@ async function handleExportRowCsv(pur: Purchase) {
 }
 
 function handleExportRowPdf(pur: Purchase) {
-  closeExportMenu();
+  closeRowMenu();
   openPrintOrder(pur);
 }
 
@@ -127,13 +127,17 @@ function isPreReception(pur: Purchase | null | undefined): boolean {
   return Boolean(pur && (pur.status === 'PENDING' || pur.status === 'CONFIRMED'));
 }
 
+function formatAmountCell(amount: number | null | undefined): string {
+  return formatNumber(amount ?? 0, 2);
+}
+
 let searchTimeout: any = null;
 
 onMounted(() => {
   document.addEventListener('click', onGlobalClick);
   document.addEventListener('keydown', onGlobalKeydown);
-  window.addEventListener('scroll', closeExportMenu, true);
-  window.addEventListener('resize', closeExportMenu);
+  window.addEventListener('scroll', closeRowMenu, true);
+  window.addEventListener('resize', closeRowMenu);
   if (!hasInitialFetched.value) {
     hasInitialFetched.value = true;
     fetchPurchases();
@@ -143,8 +147,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('click', onGlobalClick);
   document.removeEventListener('keydown', onGlobalKeydown);
-  window.removeEventListener('scroll', closeExportMenu, true);
-  window.removeEventListener('resize', closeExportMenu);
+  window.removeEventListener('scroll', closeRowMenu, true);
+  window.removeEventListener('resize', closeRowMenu);
 });
 
 watch(statusFilter, (newStatus) => {
@@ -249,26 +253,31 @@ async function handleExportCsv() {
 }
 
 function openDetail(pur: Purchase) {
+  closeRowMenu();
   selectedPurchase.value = pur;
   showDetailModal.value = true;
 }
 
 function openEdit(pur: Purchase) {
+  closeRowMenu();
   selectedPurchase.value = pur;
   showEditModal.value = true;
 }
 
 function openPrintOrder(pur: Purchase) {
+  closeRowMenu();
   selectedPurchase.value = pur;
   showPurchaseOrderDoc.value = true;
 }
 
 function openPrintReception(pur: Purchase) {
+  closeRowMenu();
   selectedPurchase.value = pur;
   showReceptionSlipDoc.value = true;
 }
 
 function requestConfirmOrder(pur: Purchase) {
+  closeRowMenu();
   selectedPurchase.value = pur;
   showConfirmOrderDialog.value = true;
 }
@@ -290,6 +299,7 @@ async function confirmOrderAction() {
 }
 
 function requestCancel(pur: Purchase) {
+  closeRowMenu();
   selectedPurchase.value = pur;
   showCancelConfirm.value = true;
 }
@@ -303,6 +313,7 @@ const cancelConfirmMessage = computed(() => {
 });
 
 function requestDelete(pur: Purchase) {
+  closeRowMenu();
   selectedPurchase.value = pur;
   showDeleteConfirm.value = true;
 }
@@ -339,247 +350,248 @@ async function confirmDelete() {
   }
 }
 
-function statusBadgeVariant(pur: Purchase): 'success' | 'warning' | 'danger' | 'neutral' | 'info' {
-  if (pur.status === 'PENDING') return 'neutral';
-  if (pur.status === 'CONFIRMED') return 'info';
-  if (pur.status === 'CANCELLED') return 'danger';
-  if (pur.paymentStatus === 'PAID') return 'success';
-  if (pur.paymentStatus === 'PARTIALLY_PAID') return 'warning';
-  return 'danger';
+function statusPillTone(pur: Purchase): 'pending' | 'confirmed' | 'received' | 'partial' | 'unpaid' | 'cancelled' {
+  if (pur.status === 'PENDING') return 'pending';
+  if (pur.status === 'CONFIRMED') return 'confirmed';
+  if (pur.status === 'CANCELLED') return 'cancelled';
+  if (pur.paymentStatus === 'PAID') return 'received';
+  if (pur.paymentStatus === 'PARTIALLY_PAID') return 'partial';
+  return 'unpaid';
 }
 
-function statusBadgeLabel(pur: Purchase): string {
+function statusPillLabel(pur: Purchase): string {
   if (pur.status === 'PENDING') return 'En attente';
   if (pur.status === 'CONFIRMED') return 'Confirmé';
   if (pur.status === 'CANCELLED') return 'Annulé';
-  if (pur.paymentStatus === 'PAID') return 'Payé';
+  if (pur.paymentStatus === 'PAID') return 'Réceptionné';
   if (pur.paymentStatus === 'PARTIALLY_PAID') return 'Partiel';
   return 'Non payé';
 }
+
+function primaryRowActionLabel(pur: Purchase): string {
+  if (pur.status === 'PENDING') return 'Confirmer';
+  if (pur.status === 'CONFIRMED') return 'Réceptionner';
+  return 'Voir';
+}
+
+function handlePrimaryRowAction(pur: Purchase) {
+  if (pur.status === 'PENDING') {
+    requestConfirmOrder(pur);
+    return;
+  }
+  if (pur.status === 'CONFIRMED') {
+    router.push(`/purchases/${pur.id}/receive`);
+    return;
+  }
+  openDetail(pur);
+}
+
+const statusTabs = computed<Array<{ value: '' | PurchaseStatus; label: string; count: number }>>(() => [
+  { value: '', label: 'Tous', count: statusCounts.value.all },
+  { value: 'PENDING', label: 'En attente', count: statusCounts.value.PENDING },
+  { value: 'CONFIRMED', label: 'Confirmés', count: statusCounts.value.CONFIRMED },
+  { value: 'COMPLETED', label: 'Réceptionnés', count: statusCounts.value.COMPLETED },
+  { value: 'CANCELLED', label: 'Annulés', count: statusCounts.value.CANCELLED },
+]);
 </script>
 
 <template>
   <div class="purchases-view">
     <div class="view-header">
-      <div>
-        <h1 class="view-title">Achats & Réceptions Fournisseurs</h1>
-        <p class="view-subtitle">Historique des approvisionnements, commandes en attente, bons d'achat et bons de réception</p>
+      <div class="header-titles">
+        <h1 class="view-title">Achats &amp; réceptions fournisseurs</h1>
+        <p class="view-subtitle">
+          Historique des approvisionnements, commandes en attente, bons d'achat et bons de réception
+        </p>
       </div>
       <div class="header-actions">
-        <AppButton variant="secondary" :loading="exporting" @click="handleExportCsv">Exporter CSV</AppButton>
-        <AppButton variant="secondary" @click="router.push('/purchases/orders/new')">+ Bon d'Achat (Commande)</AppButton>
-        <AppButton variant="primary" @click="router.push('/purchases/new')">+ Nouvel Achat</AppButton>
+        <button
+          type="button"
+          class="toolbar-action-btn"
+          :disabled="exporting"
+          @click="handleExportCsv"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>{{ exporting ? 'Export...' : 'Exporter CSV' }}</span>
+        </button>
+        <button
+          type="button"
+          class="toolbar-action-btn"
+          @click="router.push('/purchases/orders/new')"
+        >
+          Bon d'achat (commande)
+        </button>
+        <button
+          type="button"
+          class="toolbar-action-btn is-primary"
+          @click="router.push('/purchases/new')"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span>Nouvel achat</span>
+        </button>
       </div>
     </div>
 
     <div v-if="errorBanner" class="error-banner">{{ errorBanner }}</div>
 
-    <!-- Lifecycle Status Tabs -->
-    <div class="status-tabs-container">
-      <button
-        type="button"
-        class="status-tab-pill"
-        :class="{ active: statusFilter === '' }"
-        @click="statusFilter = ''"
-      >
-        <span>Tous</span>
-        <span class="tab-badge">{{ formatNumber(statusCounts.all) }}</span>
-      </button>
-      <button
-        type="button"
-        class="status-tab-pill"
-        :class="{ active: statusFilter === 'PENDING' }"
-        @click="statusFilter = 'PENDING'"
-      >
-        <span>En attente</span>
-        <span class="tab-badge badge-neutral">{{ formatNumber(statusCounts.PENDING) }}</span>
-      </button>
-      <button
-        type="button"
-        class="status-tab-pill"
-        :class="{ active: statusFilter === 'CONFIRMED' }"
-        @click="statusFilter = 'CONFIRMED'"
-      >
-        <span>Confirmés</span>
-        <span class="tab-badge badge-info">{{ formatNumber(statusCounts.CONFIRMED) }}</span>
-      </button>
-      <button
-        type="button"
-        class="status-tab-pill"
-        :class="{ active: statusFilter === 'COMPLETED' }"
-        @click="statusFilter = 'COMPLETED'"
-      >
-        <span>Réceptionnés</span>
-        <span class="tab-badge badge-success">{{ formatNumber(statusCounts.COMPLETED) }}</span>
-      </button>
-      <button
-        type="button"
-        class="status-tab-pill"
-        :class="{ active: statusFilter === 'CANCELLED' }"
-        @click="statusFilter = 'CANCELLED'"
-      >
-        <span>Annulés</span>
-        <span class="tab-badge badge-danger">{{ formatNumber(statusCounts.CANCELLED) }}</span>
-      </button>
+    <!-- Compact Filters Area (No heavy cards, no redundant ISO range chip) -->
+    <div class="filters-stack">
+      <!-- Lifecycle Status Tabs -->
+      <div class="status-tabs-container" role="tablist" aria-label="Filtrer par statut">
+        <button
+          v-for="tab in statusTabs"
+          :key="tab.value || 'ALL'"
+          type="button"
+          role="tab"
+          :aria-selected="statusFilter === tab.value"
+          :class="[
+            'status-tab-pill',
+            {
+              active: statusFilter === tab.value,
+              'is-empty': tab.count === 0 && statusFilter !== tab.value,
+            },
+          ]"
+          @click="statusFilter = tab.value"
+        >
+          <span>{{ tab.label }}</span>
+          <span :class="['tab-count', { 'is-active-count': statusFilter === tab.value }]">
+            {{ formatNumber(tab.count) }}
+          </span>
+        </button>
+      </div>
+
+      <!-- Inline Period Navigator + Search + Payment Filter -->
+      <div class="controls-bar">
+        <AppPeriodNavigator
+          v-show="!isPreReceptionTab"
+          variant="inline"
+          :show-range-badge="false"
+          initial-granularity="month"
+          @change="onPeriodChange"
+        />
+
+        <div class="search-and-filter">
+          <div class="search-input-wrap">
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              v-model="searchQuery"
+              type="text"
+              placeholder="N° achat, réf. BL, fournisseur, produit..."
+              class="search-input"
+              @input="onSearchInput"
+            />
+          </div>
+
+          <select
+            v-if="showPaymentFilter"
+            v-model="paymentStatusFilter"
+            class="filter-select"
+            aria-label="Filtrer par paiement"
+          >
+            <option value="">Tous les paiements</option>
+            <option value="PAID">Payé</option>
+            <option value="PARTIALLY_PAID">Partiellement payé</option>
+            <option value="UNPAID">Non payé (Crédit)</option>
+          </select>
+        </div>
+      </div>
+
+      <div v-if="isPreReceptionTab" class="open-orders-banner">
+        <span class="open-orders-dot"></span>
+        <span>
+          {{
+            statusFilter === 'PENDING'
+              ? "Toutes les commandes en attente sont affichées (toutes périodes confondues) — elles correspondent aux quantités « en commande » du stock."
+              : "Toutes les commandes confirmées en attente de réception sont affichées (toutes périodes confondues)."
+          }}
+        </span>
+      </div>
     </div>
 
-    <AppPeriodNavigator v-show="!isPreReceptionTab" initial-granularity="month" @change="onPeriodChange" />
-
-    <div v-if="isPreReceptionTab" class="open-orders-banner">
-      <span class="open-orders-dot"></span>
-      <span>
-        {{
-          statusFilter === 'PENDING'
-            ? "Toutes les commandes en attente sont affichées (toutes périodes confondues) — elles correspondent aux quantités « en commande » du stock."
-            : "Toutes les commandes confirmées en attente de réception sont affichées (toutes périodes confondues)."
-        }}
-      </span>
-    </div>
-
-    <div class="filter-bar">
-      <input
-        v-model="searchQuery"
-        type="text"
-        placeholder="Rechercher par N° achat, réf. BL/Facture, fournisseur, produit..."
-        class="search-input"
-        @input="onSearchInput"
-      />
-      <select v-if="showPaymentFilter" v-model="paymentStatusFilter" class="filter-select">
-        <option value="">Tous les statuts de paiement</option>
-        <option value="PAID">Payé</option>
-        <option value="PARTIALLY_PAID">Partiellement payé</option>
-        <option value="UNPAID">Non payé (Crédit)</option>
-      </select>
-    </div>
-
+    <!-- Clean Data Table -->
     <div class="table-card">
       <div v-if="loading" class="table-state">Chargement des achats...</div>
       <div v-else-if="purchases.length === 0" class="table-state">
-        {{ isPreReceptionTab ? "Aucun bon d'achat ouvert trouvé." : "Aucun bon d'achat trouvé sur cette période." }}
+        {{ isPreReceptionTab ? "Aucun bon d'achat ouvert trouvé." : "Aucun achat trouvé sur cette période." }}
       </div>
       <table v-else class="data-table">
         <thead>
           <tr>
-            <th>N° Achat / Réf. BL</th>
-            <th>Date</th>
+            <th>Achat</th>
             <th>Fournisseur</th>
-            <th class="text-right">Total</th>
-            <th class="text-right">Payé</th>
-            <th class="text-right">Reste</th>
+            <th class="text-right">Total (DA)</th>
+            <th class="text-right">Payé (DA)</th>
+            <th class="text-right">Reste (DA)</th>
             <th>Statut</th>
-            <th class="text-right">Actions</th>
+            <th class="text-right"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="pur in purchases" :key="pur.id" :class="{ 'cancelled-row': pur.status === 'CANCELLED' }">
-            <td>
-              <strong class="font-mono">{{ pur.purchaseNumber }}</strong>
-              <span v-if="pur.supplierInvoiceNumber" class="sub-text font-mono">
-                BL/Fact: {{ pur.supplierInvoiceNumber }}
+            <td class="col-purchase">
+              <div class="primary-cell-text tabular-nums">{{ pur.purchaseNumber }}</div>
+              <div class="secondary-cell-text tabular-nums">
+                <span>{{ formatDateTime(pur.purchaseDate, false) }}</span>
+                <span v-if="pur.supplierInvoiceNumber" class="bl-sep">· BL {{ pur.supplierInvoiceNumber }}</span>
+              </div>
+            </td>
+            <td class="col-supplier">
+              <div class="primary-cell-text supplier-name" :title="pur.supplierName">
+                {{ pur.supplierName }}
+              </div>
+              <div v-if="pur.supplierCode" class="secondary-cell-text">
+                {{ pur.supplierCode }}
+              </div>
+            </td>
+            <td class="text-right amount-cell tabular-nums">
+              {{ formatAmountCell(pur.totalAmount) }}
+            </td>
+            <td class="text-right amount-cell tabular-nums" :class="{ 'muted-dash': isPreReception(pur) }">
+              {{ isPreReception(pur) ? '–' : formatAmountCell(pur.paidAmount) }}
+            </td>
+            <td class="text-right amount-cell tabular-nums" :class="{ 'muted-dash': isPreReception(pur) }">
+              {{ isPreReception(pur) ? '–' : formatAmountCell(pur.remainingAmount ?? 0) }}
+            </td>
+            <td class="col-status">
+              <span :class="['status-pill', `tone-${statusPillTone(pur)}`]">
+                {{ statusPillLabel(pur) }}
               </span>
             </td>
-            <td class="font-mono text-caption">{{ formatDateTime(pur.purchaseDate, false) }}</td>
-            <td>
-              <strong>{{ pur.supplierName }}</strong>
-              <span v-if="pur.supplierCode" class="sub-text font-mono">{{ pur.supplierCode }}</span>
-            </td>
-            <td class="text-right font-mono font-bold">{{ formatCurrency(pur.totalAmount) }}</td>
-            <td class="text-right font-mono" :class="{ 'text-success': !isPreReception(pur) }">
-              {{ isPreReception(pur) ? '—' : formatCurrency(pur.paidAmount) }}
-            </td>
-            <td class="text-right font-mono" :class="{ 'text-danger': !isPreReception(pur) }">
-              {{ isPreReception(pur) ? '—' : formatCurrency(pur.remainingAmount ?? 0) }}
-            </td>
-            <td>
-              <AppBadge size="sm" :variant="statusBadgeVariant(pur)">
-                {{ statusBadgeLabel(pur) }}
-              </AppBadge>
-            </td>
             <td class="text-right actions-cell">
-              <!-- PENDING actions -->
-              <template v-if="pur.status === 'PENDING'">
-                <AppButton size="sm" variant="secondary" @click="router.push(`/purchases/${pur.id}/order`)">Modifier</AppButton>
+              <div class="row-actions-group">
                 <button
                   type="button"
-                  class="row-export-trigger"
-                  :disabled="exportingRowId === pur.id"
-                  @click.stop="toggleRowExportMenu(pur, $event)"
+                  class="row-primary-btn"
+                  @click="handlePrimaryRowAction(pur)"
                 >
-                  <span>Exporter</span>
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
+                  {{ primaryRowActionLabel(pur) }}
                 </button>
-                <AppButton size="sm" variant="primary" @click="router.push(`/purchases/${pur.id}/order?intent=confirm`)">Confirmer</AppButton>
-                <AppButton size="sm" variant="ghost" @click="router.push(`/purchases/${pur.id}/receive`)">Réceptionner</AppButton>
-                <AppButton
-                  v-if="canCancelOrDelete"
-                  size="sm"
-                  variant="ghost"
-                  class="danger-text-btn"
-                  @click="requestCancel(pur)"
-                >
-                  Annuler
-                </AppButton>
-              </template>
-
-              <!-- CONFIRMED actions -->
-              <template v-else-if="pur.status === 'CONFIRMED'">
-                <AppButton size="sm" variant="primary" @click="router.push(`/purchases/${pur.id}/receive`)">Réceptionner</AppButton>
-                <AppButton size="sm" variant="secondary" @click="router.push(`/purchases/${pur.id}/order`)">Modifier</AppButton>
                 <button
                   type="button"
-                  class="row-export-trigger"
+                  class="row-more-btn"
+                  :aria-expanded="openRowMenuPurchase?.id === pur.id"
                   :disabled="exportingRowId === pur.id"
-                  @click.stop="toggleRowExportMenu(pur, $event)"
+                  title="Plus d'actions"
+                  aria-label="Plus d'actions"
+                  @click.stop="toggleRowMenu(pur, $event)"
                 >
-                  <span>Exporter</span>
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                    <polyline points="6 9 12 15 18 9" />
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.8" />
+                    <circle cx="12" cy="12" r="1.8" />
+                    <circle cx="19" cy="12" r="1.8" />
                   </svg>
                 </button>
-                <AppButton
-                  v-if="canCancelOrDelete"
-                  size="sm"
-                  variant="ghost"
-                  class="danger-text-btn"
-                  @click="requestCancel(pur)"
-                >
-                  Annuler
-                </AppButton>
-              </template>
-
-              <!-- COMPLETED actions (unchanged) -->
-              <template v-else-if="pur.status === 'COMPLETED'">
-                <AppButton size="sm" variant="ghost" @click="openDetail(pur)">Détails</AppButton>
-                <AppButton size="sm" variant="ghost" @click="openPrintOrder(pur)">Bon d'Achat</AppButton>
-                <AppButton size="sm" variant="ghost" @click="openPrintReception(pur)">Réception</AppButton>
-                <AppButton size="sm" variant="secondary" @click="openEdit(pur)">Modifier</AppButton>
-                <AppButton
-                  v-if="canCancelOrDelete"
-                  size="sm"
-                  variant="ghost"
-                  class="danger-text-btn"
-                  @click="requestCancel(pur)"
-                >
-                  Annuler
-                </AppButton>
-              </template>
-
-              <!-- CANCELLED actions -->
-              <template v-else>
-                <AppButton size="sm" variant="ghost" @click="openDetail(pur)">Détails</AppButton>
-                <AppButton size="sm" variant="ghost" @click="openPrintOrder(pur)">Bon d'Achat</AppButton>
-                <AppButton
-                  v-if="canCancelOrDelete"
-                  size="sm"
-                  variant="ghost"
-                  class="danger-text-btn"
-                  @click="requestDelete(pur)"
-                >
-                  Supprimer
-                </AppButton>
-              </template>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -592,62 +604,64 @@ function statusBadgeLabel(pur: Purchase): string {
       :total="total"
       :total-pages="totalPages"
       :loading="loading"
+      item-label="achats"
+      compact-single-page
       @change="onPageChange"
     />
 
     <!-- Detail Modal -->
     <AppModal
       v-model="showDetailModal"
-      :title="`Détails Bon d'Achat ${selectedPurchase?.purchaseNumber || ''}`"
+      :title="`Détails bon d'achat ${selectedPurchase?.purchaseNumber || ''}`"
       max-width="760px"
     >
       <div v-if="selectedPurchase" class="detail-body">
         <div class="detail-meta">
-          <div><strong>Fournisseur :</strong> {{ selectedPurchase.supplierName }} ({{ selectedPurchase.supplierCode || '—' }})</div>
-          <div><strong>Date :</strong> {{ formatDateTime(selectedPurchase.purchaseDate, false) }}</div>
+          <div><span class="detail-label">Fournisseur :</span> <strong>{{ selectedPurchase.supplierName }}</strong> ({{ selectedPurchase.supplierCode || '—' }})</div>
+          <div><span class="detail-label">Date :</span> <span class="tabular-nums">{{ formatDateTime(selectedPurchase.purchaseDate, false) }}</span></div>
           <div v-if="selectedPurchase.supplierInvoiceNumber">
-            <strong>Réf. BL/Facture :</strong> {{ selectedPurchase.supplierInvoiceNumber }}
+            <span class="detail-label">Réf. BL / Facture :</span> {{ selectedPurchase.supplierInvoiceNumber }}
           </div>
-          <div><strong>Enregistré par :</strong> {{ selectedPurchase.createdByName || selectedPurchase.userName }}</div>
+          <div><span class="detail-label">Enregistré par :</span> {{ selectedPurchase.createdByName || selectedPurchase.userName }}</div>
         </div>
 
-        <table class="data-table">
+        <table class="data-table detail-table">
           <thead>
             <tr>
-              <th>Réf.</th>
+              <th>Référence</th>
               <th>Produit</th>
-              <th class="text-right">Qté</th>
-              <th class="text-right">Prix Unit.</th>
-              <th class="text-right">Sous-total</th>
+              <th class="text-right">Quantité</th>
+              <th class="text-right">Prix unitaire (DA)</th>
+              <th class="text-right">Sous-total (DA)</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="it in selectedPurchase.items" :key="it.id">
-              <td class="font-mono">{{ it.productReference }}</td>
+              <td class="secondary-cell-text tabular-nums">{{ it.productReference }}</td>
               <td>{{ it.productName }}</td>
-              <td class="text-right font-mono">{{ formatNumber(it.quantity) }}</td>
-              <td class="text-right font-mono">{{ formatCurrency(it.unitPrice) }}</td>
-              <td class="text-right font-mono font-bold">{{ formatCurrency(it.subtotal) }}</td>
+              <td class="text-right tabular-nums">{{ formatNumber(it.quantity) }}</td>
+              <td class="text-right tabular-nums">{{ formatAmountCell(it.unitPrice) }}</td>
+              <td class="text-right tabular-nums primary-cell-text">{{ formatAmountCell(it.subtotal) }}</td>
             </tr>
           </tbody>
         </table>
 
-        <div class="detail-totals">
-          <span>Total : <strong class="font-mono">{{ formatCurrency(selectedPurchase.totalAmount) }}</strong></span>
+        <div class="detail-totals tabular-nums">
+          <span>Total : <strong>{{ formatCurrency(selectedPurchase.totalAmount) }}</strong></span>
           <template v-if="!isPreReception(selectedPurchase)">
-            <span>Payé : <strong class="font-mono text-success">{{ formatCurrency(selectedPurchase.paidAmount) }}</strong></span>
-            <span>Reste : <strong class="font-mono text-danger">{{ formatCurrency(selectedPurchase.remainingAmount ?? 0) }}</strong></span>
+            <span>Payé : <strong class="text-success">{{ formatCurrency(selectedPurchase.paidAmount) }}</strong></span>
+            <span>Reste : <strong class="text-danger">{{ formatCurrency(selectedPurchase.remainingAmount ?? 0) }}</strong></span>
           </template>
         </div>
       </div>
       <template #footer>
-        <AppButton variant="secondary" @click="showDetailModal = false; showPurchaseOrderDoc = true">Bon d'Achat</AppButton>
+        <AppButton variant="secondary" @click="showDetailModal = false; showPurchaseOrderDoc = true">Bon d'achat</AppButton>
         <AppButton
           v-if="selectedPurchase?.status === 'COMPLETED'"
           variant="secondary"
           @click="showDetailModal = false; showReceptionSlipDoc = true"
         >
-          Bon de Réception
+          Bon de réception
         </AppButton>
         <AppButton variant="primary" @click="showDetailModal = false">Fermer</AppButton>
       </template>
@@ -657,45 +671,176 @@ function statusBadgeLabel(pur: Purchase): string {
     <PurchaseOrderDocument v-model="showPurchaseOrderDoc" :purchase="selectedPurchase" />
     <ReceptionSlipDocument v-model="showReceptionSlipDoc" :purchase="selectedPurchase" />
 
-    <!-- Teleported Row Export Dropdown (PDF / CSV) -->
+    <!-- Teleported Row Overflow Menu -->
     <Teleport to="body">
       <div
-        v-if="openExportMenuPurchase"
-        class="row-export-popover"
-        :style="{ top: exportMenuStyle.top, left: exportMenuStyle.left }"
+        v-if="openRowMenuPurchase"
+        class="row-actions-popover"
+        role="menu"
+        :style="{ top: rowMenuStyle.top, left: rowMenuStyle.left }"
       >
-        <button
-          type="button"
-          class="row-export-option"
-          @click="handleExportRowPdf(openExportMenuPurchase)"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-            <polyline points="14 2 14 8 20 8" />
-            <line x1="16" y1="13" x2="8" y2="13" />
-            <line x1="16" y1="17" x2="8" y2="17" />
-          </svg>
-          <span>Exporter PDF / Imprimer</span>
-        </button>
-        <button
-          type="button"
-          class="row-export-option"
-          @click="handleExportRowCsv(openExportMenuPurchase)"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-          <span>Exporter CSV</span>
-        </button>
+        <!-- PENDING overflow items -->
+        <template v-if="openRowMenuPurchase.status === 'PENDING'">
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="router.push(`/purchases/${openRowMenuPurchase.id}/order`); closeRowMenu()"
+          >
+            Modifier / Comparer
+          </button>
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="router.push(`/purchases/${openRowMenuPurchase.id}/receive`); closeRowMenu()"
+          >
+            Réceptionner directement
+          </button>
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="handleExportRowPdf(openRowMenuPurchase)"
+          >
+            Exporter PDF / Imprimer
+          </button>
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="handleExportRowCsv(openRowMenuPurchase)"
+          >
+            Exporter CSV
+          </button>
+          <template v-if="canCancelOrDelete">
+            <div class="row-menu-divider" />
+            <button
+              type="button"
+              class="row-menu-item is-danger"
+              role="menuitem"
+              @click="requestCancel(openRowMenuPurchase)"
+            >
+              Annuler la commande
+            </button>
+          </template>
+        </template>
+
+        <!-- CONFIRMED overflow items -->
+        <template v-else-if="openRowMenuPurchase.status === 'CONFIRMED'">
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="router.push(`/purchases/${openRowMenuPurchase.id}/order`); closeRowMenu()"
+          >
+            Modifier la commande
+          </button>
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="handleExportRowPdf(openRowMenuPurchase)"
+          >
+            Exporter PDF / Imprimer
+          </button>
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="handleExportRowCsv(openRowMenuPurchase)"
+          >
+            Exporter CSV
+          </button>
+          <template v-if="canCancelOrDelete">
+            <div class="row-menu-divider" />
+            <button
+              type="button"
+              class="row-menu-item is-danger"
+              role="menuitem"
+              @click="requestCancel(openRowMenuPurchase)"
+            >
+              Annuler la commande
+            </button>
+          </template>
+        </template>
+
+        <!-- COMPLETED overflow items -->
+        <template v-else-if="openRowMenuPurchase.status === 'COMPLETED'">
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="openPrintOrder(openRowMenuPurchase)"
+          >
+            Imprimer bon d'achat
+          </button>
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="openPrintReception(openRowMenuPurchase)"
+          >
+            Imprimer bon de réception
+          </button>
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="openEdit(openRowMenuPurchase)"
+          >
+            Modifier l'achat
+          </button>
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="handleExportRowCsv(openRowMenuPurchase)"
+          >
+            Exporter CSV
+          </button>
+          <template v-if="canCancelOrDelete">
+            <div class="row-menu-divider" />
+            <button
+              type="button"
+              class="row-menu-item is-danger"
+              role="menuitem"
+              @click="requestCancel(openRowMenuPurchase)"
+            >
+              Annuler l'achat
+            </button>
+          </template>
+        </template>
+
+        <!-- CANCELLED overflow items -->
+        <template v-else>
+          <button
+            type="button"
+            class="row-menu-item"
+            role="menuitem"
+            @click="openPrintOrder(openRowMenuPurchase)"
+          >
+            Imprimer bon d'achat
+          </button>
+          <template v-if="canCancelOrDelete">
+            <div class="row-menu-divider" />
+            <button
+              type="button"
+              class="row-menu-item is-danger"
+              role="menuitem"
+              @click="requestDelete(openRowMenuPurchase)"
+            >
+              Supprimer définitivement
+            </button>
+          </template>
+        </template>
       </div>
     </Teleport>
 
     <ConfirmDialog
       v-model="showConfirmOrderDialog"
       title="Confirmer cette commande ?"
-      :message="`Marquer le bon d'achat ${selectedPurchase?.purchaseNumber} (${selectedPurchase?.supplierName}) comme Confirmé ? Le stock et le compte fournisseur ne seront mis à jour qu'à la réception.`"
+      :message="`Marquer le bon d'achat ${selectedPurchase?.purchaseNumber} (${selectedPurchase?.supplierName}) comme confirmé ? Le stock et le compte fournisseur ne seront mis à jour qu'à la réception.`"
       confirm-text="Confirmer la commande"
       variant="primary"
       :loading="actionLoading"
@@ -704,7 +849,7 @@ function statusBadgeLabel(pur: Purchase): string {
 
     <ConfirmDialog
       v-model="showCancelConfirm"
-      title="Annuler ce Bon d'Achat ?"
+      title="Annuler ce bon d'achat ?"
       :message="cancelConfirmMessage"
       confirm-text="Annuler l'achat"
       variant="danger"
@@ -728,7 +873,7 @@ function statusBadgeLabel(pur: Purchase): string {
 .purchases-view {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
 .view-header {
@@ -739,23 +884,78 @@ function statusBadgeLabel(pur: Purchase): string {
   flex-wrap: wrap;
 }
 
+.header-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .view-title {
   margin: 0;
   font-size: 22px;
-  font-weight: 800;
-  color: #171717;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #111827;
 }
 
 .view-subtitle {
-  margin: 4px 0 0;
+  margin: 0;
   font-size: 13.5px;
-  color: #737373;
+  color: #6b7280;
 }
 
 .header-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.toolbar-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2937;
+  background: #ffffff;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.toolbar-action-btn:hover:not(:disabled) {
+  background: #f9fafb;
+  border-color: #a3a3a3;
+}
+
+.toolbar-action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.toolbar-action-btn.is-primary {
+  background: #171717;
+  color: #ffffff;
+  border-color: #171717;
+  font-weight: 600;
+}
+
+.toolbar-action-btn.is-primary:hover:not(:disabled) {
+  background: #262626;
+  border-color: #262626;
+}
+
+.filters-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .status-tabs-container {
@@ -770,62 +970,141 @@ function statusBadgeLabel(pur: Purchase): string {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 13px;
+  height: 34px;
+  padding: 0 13px;
+  font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;
   border-radius: 8px;
   background-color: #ffffff;
   border: 1px solid #d4d4d4;
-  color: #525252;
+  color: #374151;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   white-space: nowrap;
 }
 
 .status-tab-pill:hover {
-  background-color: #f5f5f5;
-  color: #171717;
+  background-color: #f9fafb;
+  border-color: #a3a3a3;
+  color: #111827;
 }
 
 .status-tab-pill.active {
-  background-color: #171717;
-  color: #ffffff;
-  border-color: #171717;
-}
-
-.tab-badge {
-  display: inline-block;
-  padding: 1px 6px;
-  font-size: 11px;
+  background-color: #ffffff;
+  color: #111827;
+  border-color: #a3a3a3;
   font-weight: 600;
-  border-radius: 9999px;
-  background-color: #e5e5e5;
-  color: #262626;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
-.status-tab-pill.active .tab-badge {
-  background-color: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
+.status-tab-pill.is-empty {
+  color: #9ca3af;
+  border-color: #e5e7eb;
+  background-color: #ffffff;
 }
 
-.badge-neutral {
-  background-color: #f3f4f6;
-  color: #374151;
+.status-tab-pill.is-empty:hover {
+  color: #6b7280;
+  border-color: #d4d4d4;
 }
 
-.badge-info {
-  background-color: #dbeafe;
-  color: #1d4ed8;
+.tab-count {
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: #6b7280;
 }
 
-.badge-success {
-  background-color: #dcfce7;
-  color: #15803d;
+.status-tab-pill.is-empty .tab-count {
+  color: #9ca3af;
 }
 
-.badge-danger {
-  background-color: #fee2e2;
-  color: #b91c1c;
+.tab-count.is-active-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background-color: #e5e7eb;
+  color: #111827;
+  font-weight: 600;
+}
+
+.controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.search-and-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 260px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.search-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 220px;
+  max-width: 380px;
+}
+
+.search-icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #9ca3af;
+  pointer-events: none;
+}
+
+.search-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 34px;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: #111827;
+  background: #ffffff;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.search-input:focus {
+  border-color: #171717;
+  box-shadow: 0 0 0 1px #171717;
+}
+
+.search-input::placeholder {
+  color: #9ca3af;
+}
+
+.filter-select {
+  height: 36px;
+  padding: 0 28px 0 12px;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: #111827;
+  background: #ffffff;
+  outline: none;
+  cursor: pointer;
+}
+
+.filter-select:focus {
+  border-color: #171717;
 }
 
 .error-banner {
@@ -857,73 +1136,145 @@ function statusBadgeLabel(pur: Purchase): string {
   flex-shrink: 0;
 }
 
-.filter-bar {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.search-input {
-  flex: 1;
-  min-width: 240px;
-  padding: 9px 12px;
-  border: 1px solid #d4d4d4;
-  border-radius: 8px;
-  font-size: 13.5px;
-  background: #ffffff;
-}
-
-.filter-select {
-  padding: 9px 12px;
-  border: 1px solid #d4d4d4;
-  border-radius: 8px;
-  font-size: 13.5px;
-  background: #ffffff;
-}
-
 .table-card {
   background: #ffffff;
-  border: 1px solid #e5e5e5;
+  border: 1px solid #e5e7eb;
   border-radius: 10px;
   overflow-x: auto;
 }
 
 .table-state {
-  padding: 36px;
+  padding: 40px 24px;
   text-align: center;
-  color: #737373;
+  font-size: 13.5px;
+  color: #6b7280;
 }
 
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
-}
-
-.data-table th,
-.data-table td {
-  padding: 11px 12px;
-  border-bottom: 1px solid #f0f0f0;
-  text-align: left;
-  vertical-align: middle;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
 }
 
 .data-table th {
+  padding: 11px 14px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid #f3f4f6;
+  text-align: left;
+  vertical-align: middle;
+  color: #111827;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.data-table tbody tr:hover {
   background: #fafafa;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #525252;
-  text-transform: uppercase;
 }
 
 .cancelled-row {
   opacity: 0.65;
 }
 
-.sub-text {
-  display: block;
-  font-size: 11.5px;
-  color: #737373;
+.col-purchase {
+  white-space: nowrap;
+}
+
+.col-supplier {
+  max-width: 240px;
+}
+
+.supplier-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.primary-cell-text {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #111827;
+  line-height: 1.35;
+}
+
+.secondary-cell-text {
+  font-size: 12px;
+  font-weight: 400;
+  color: #6b7280;
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
+.bl-sep {
+  margin-left: 4px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.amount-cell {
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #111827;
+}
+
+.muted-dash {
+  color: #9ca3af;
+}
+
+.col-status {
+  white-space: nowrap;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.status-pill.tone-pending {
+  background-color: #fef3c7;
+  color: #b45309;
+}
+
+.status-pill.tone-confirmed {
+  background-color: #dbeafe;
+  color: #1d4ed8;
+}
+
+.status-pill.tone-received {
+  background-color: #dcfce7;
+  color: #15803d;
+}
+
+.status-pill.tone-partial {
+  background-color: #fef3c7;
+  color: #b45309;
+}
+
+.status-pill.tone-unpaid,
+.status-pill.tone-cancelled {
+  background-color: #fee2e2;
+  color: #b91c1c;
 }
 
 .text-right {
@@ -940,38 +1291,74 @@ function statusBadgeLabel(pur: Purchase): string {
 
 .actions-cell {
   white-space: nowrap;
+  width: 1%;
 }
 
-.danger-text-btn {
-  color: #dc2626 !important;
-}
-
-.row-export-trigger {
+.row-actions-group {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
-  font-size: 12.5px;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.row-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  min-width: 84px;
+  padding: 0 14px;
+  font-family: var(--font-sans);
+  font-size: 13px;
   font-weight: 500;
-  color: #171717;
+  color: #111827;
   background: #ffffff;
   border: 1px solid #d4d4d4;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
-  vertical-align: middle;
-  margin: 0 2px;
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.row-export-trigger:hover:not(:disabled) {
-  background: #f5f5f5;
+.row-primary-btn:hover {
+  background: #f9fafb;
   border-color: #a3a3a3;
 }
 
-.row-export-trigger:disabled {
-  opacity: 0.55;
+.row-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  color: #374151;
+  background: #ffffff;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.row-more-btn:hover:not(:disabled) {
+  background: #f9fafb;
+  border-color: #a3a3a3;
+  color: #111827;
+}
+
+.row-more-btn:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .detail-body {
@@ -983,47 +1370,76 @@ function statusBadgeLabel(pur: Purchase): string {
 .detail-meta {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-  background: #fafafa;
-  padding: 12px;
+  gap: 8px 16px;
+  background: #f9fafb;
+  border: 1px solid #f3f4f6;
+  padding: 12px 14px;
   border-radius: 8px;
   font-size: 13px;
+}
+
+.detail-label {
+  color: #6b7280;
+}
+
+.detail-table th {
+  background: #f9fafb;
 }
 
 .detail-totals {
   display: flex;
   justify-content: flex-end;
-  gap: 18px;
+  gap: 20px;
   font-size: 14px;
-  padding-top: 8px;
-  border-top: 1px solid #e5e5e5;
+  padding-top: 10px;
+  border-top: 1px solid #e5e7eb;
+}
+
+@media (max-width: 900px) {
+  .controls-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .search-and-filter {
+    justify-content: stretch;
+  }
+
+  .search-input-wrap {
+    max-width: none;
+  }
+
+  .filter-select {
+    width: 100%;
+  }
 }
 </style>
 
 <style>
-.row-export-popover {
+.row-actions-popover {
   position: fixed;
   z-index: 99999;
-  min-width: 195px;
+  min-width: 215px;
   background: #ffffff;
-  border: 1px solid #e5e5e5;
-  border-radius: 8px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12), 0 4px 6px rgba(0, 0, 0, 0.05);
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.12), 0 4px 8px rgba(0, 0, 0, 0.05);
   padding: 5px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  font-family: var(--font-sans);
 }
 
-.row-export-option {
+.row-menu-item {
   display: flex;
   align-items: center;
-  gap: 8px;
   width: 100%;
   padding: 8px 10px;
-  font-size: 12.5px;
+  font-family: var(--font-sans);
+  font-size: 13px;
   font-weight: 500;
-  color: #171717;
+  color: #1f2937;
   background: transparent;
   border: none;
   border-radius: 6px;
@@ -1032,17 +1448,23 @@ function statusBadgeLabel(pur: Purchase): string {
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.row-export-option:hover {
-  background: #f5f5f5;
-  color: #2563eb;
+.row-menu-item:hover {
+  background: #f3f4f6;
+  color: #111827;
 }
 
-.row-export-option svg {
-  color: #737373;
-  flex-shrink: 0;
+.row-menu-item.is-danger {
+  color: #dc2626;
 }
 
-.row-export-option:hover svg {
-  color: #2563eb;
+.row-menu-item.is-danger:hover {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.row-menu-divider {
+  height: 1px;
+  background: #f3f4f6;
+  margin: 4px 6px;
 }
 </style>

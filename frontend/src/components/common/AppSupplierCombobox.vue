@@ -263,6 +263,7 @@ function selectSupplier(s: Supplier) {
 
 function clearSelection(event?: Event) {
   if (event) event.stopPropagation();
+  resolvedSupplier.value = null;
   searchQuery.value = '';
   isOpen.value = false;
   highlightedIndex.value = -1;
@@ -444,25 +445,27 @@ function handleClickOutside(event: MouseEvent) {
 
 .search-icon {
   position: absolute;
-  left: 10px;
+  left: 12px;
   color: #737373;
   pointer-events: none;
 }
 
 .combo-input {
   width: 100%;
-  padding: 9px 32px 9px 32px;
+  height: 40px;
+  padding: 8px 40px 8px 36px;
   border: 1px solid #d4d4d4;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 13.5px;
   background: #ffffff;
   color: #171717;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .combo-input:focus {
   outline: none;
   border-color: #171717;
+  box-shadow: 0 0 0 1px #171717;
 }
 
 .combo-input:disabled {
@@ -473,17 +476,25 @@ function handleClickOutside(event: MouseEvent) {
 
 .clear-btn {
   position: absolute;
-  right: 8px;
-  background: none;
-  border: none;
-  font-size: 18px;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  font-size: 16px;
   line-height: 1;
-  color: #737373;
+  color: #525252;
   cursor: pointer;
-  padding: 2px 4px;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .clear-btn:hover {
+  background: #f3f4f6;
+  border-color: #d1d5db;
   color: #171717;
 }
 

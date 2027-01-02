@@ -8,11 +8,15 @@ interface Props {
   totalPages: number;
   loading?: boolean;
   pageSizes?: number[];
+  itemLabel?: string;
+  compactSinglePage?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   loading: false,
   pageSizes: () => [25, 50, 100],
+  itemLabel: 'enregistrements',
+  compactSinglePage: false,
 });
 
 const emit = defineEmits<{
@@ -28,6 +32,10 @@ const startRecord = computed(() => {
 
 const endRecord = computed(() => {
   return Math.min(props.page * props.limit, props.total);
+});
+
+const isCompactSinglePage = computed(() => {
+  return props.compactSinglePage && props.totalPages <= 1;
 });
 
 // Generate visible page numbers with ellipsis
@@ -72,14 +80,22 @@ function onLimitChange(event: Event) {
 </script>
 
 <template>
-  <div class="pagination-bar" :class="{ 'is-loading': loading }">
+  <div v-if="isCompactSinglePage" class="pagination-summary-only" :class="{ 'is-loading': loading }">
+    <span v-if="total > 0">
+      Affichage {{ startRecord }}–{{ endRecord }} sur {{ total }} {{ itemLabel }}
+    </span>
+    <span v-else>
+      0 {{ itemLabel }}
+    </span>
+  </div>
+  <div v-else class="pagination-bar" :class="{ 'is-loading': loading, 'is-compact': compactSinglePage }">
     <!-- Left: Count & Range Info -->
     <div class="pagination-info text-muted">
       <span v-if="total > 0">
-        Affichage <strong>{{ startRecord }}</strong> à <strong>{{ endRecord }}</strong> sur <strong class="font-mono">{{ total }}</strong> enregistrements
+        Affichage <strong>{{ startRecord }}–{{ endRecord }}</strong> sur <strong>{{ total }}</strong> {{ itemLabel }}
       </span>
       <span v-else>
-        0 enregistrement trouvé
+        0 {{ itemLabel }}
       </span>
     </div>
 
@@ -177,19 +193,34 @@ function onLimitChange(event: Event) {
 </template>
 
 <style scoped>
+.pagination-summary-only {
+  padding: 4px 2px;
+  font-size: 12.5px;
+  color: #6b7280;
+  font-variant-numeric: tabular-nums;
+}
+
 .pagination-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: 10px 14px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 12px;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
   transition: opacity 0.2s ease;
+}
+
+.pagination-bar.is-compact {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 6px 2px;
 }
 
 .pagination-bar.is-loading {

@@ -13,17 +13,19 @@ interface Props {
   disabled?: boolean;
   required?: boolean;
   maxResults?: number;
+  showSearchIcon?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   modelValue: null,
   stockList: () => [],
   priceTier: 'gros',
-  placeholder: 'Rechercher un produit (nom ou référence)...',
+  placeholder: 'Rechercher un produit...',
   fallbackLabel: '',
   disabled: false,
   required: false,
   maxResults: 10,
+  showSearchIcon: false,
 });
 
 const emit = defineEmits<{
@@ -330,7 +332,21 @@ function handleClickOutside(event: MouseEvent) {
 
 <template>
   <div ref="comboboxRef" class="app-product-combobox">
-    <div :class="['combobox-input-wrapper', { 'is-open': isOpen, 'has-value': !!modelValue, 'is-disabled': disabled }]">
+    <div :class="['combobox-input-wrapper', { 'is-open': isOpen, 'has-value': !!modelValue, 'is-disabled': disabled, 'has-search-icon': showSearchIcon }]">
+      <svg
+        v-if="showSearchIcon"
+        class="combobox-search-icon"
+        width="15"
+        height="15"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        aria-hidden="true"
+      >
+        <circle cx="11" cy="11" r="8" />
+        <line x1="21" y1="21" x2="16.65" y2="16.65" />
+      </svg>
 
       <input
         ref="inputRef"
@@ -442,9 +458,21 @@ function handleClickOutside(event: MouseEvent) {
   width: 100%;
   height: 38px;
   background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
   transition: all var(--transition-fast);
+}
+
+.combobox-search-icon {
+  position: absolute;
+  left: 11px;
+  color: #737373;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.combobox-input-wrapper.has-search-icon .combobox-input {
+  padding-left: 34px;
 }
 
 .combobox-input-wrapper:focus-within,

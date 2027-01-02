@@ -65,6 +65,10 @@ interface TooltipHostElement extends HTMLElement {
 
 const vRailTooltip: Directive<TooltipHostElement, string> = {
   mounted(el, binding) {
+    el.setAttribute('aria-label', binding.value);
+    if (isSidebarCollapsed.value) {
+      el.setAttribute('title', binding.value);
+    }
     const onEnter = () => showTooltip(el, binding.value);
     const onLeave = () => hideTooltip(el);
     el.addEventListener('mouseenter', onEnter);
@@ -77,6 +81,14 @@ const vRailTooltip: Directive<TooltipHostElement, string> = {
       el.removeEventListener('focus', onEnter);
       el.removeEventListener('blur', onLeave);
     };
+  },
+  updated(el, binding) {
+    el.setAttribute('aria-label', binding.value);
+    if (isSidebarCollapsed.value) {
+      el.setAttribute('title', binding.value);
+    } else {
+      el.removeAttribute('title');
+    }
   },
   unmounted(el) {
     el.__railTooltipCleanup?.();
@@ -766,8 +778,7 @@ function handleLogout() {
 .main-content {
   flex: 1;
   min-width: 0;
-  padding: 24px;
-  overflow-y: auto;
+  padding: 28px 28px 40px;
 }
 
 .content-container {

@@ -6,6 +6,7 @@ import { purchaseService } from '../../services/purchase.service';
 import { formatCurrency } from '../../utils/formatters';
 import AppModal from '../common/AppModal.vue';
 import AppButton from '../common/AppButton.vue';
+import AppDateTimeInput from '../common/AppDateTimeInput.vue';
 import AppProductCombobox from '../common/AppProductCombobox.vue';
 
 interface Props {
@@ -176,8 +177,8 @@ async function submitEdit() {
           <input v-model="supplierInvoiceNumber" type="text" class="form-input" placeholder="Ex: BL-2026-412" />
         </div>
         <div class="form-group">
-          <label class="form-label">Date Achat</label>
-          <input v-model="purchaseDate" type="datetime-local" class="form-input" />
+          <label class="form-label">Date d'achat</label>
+          <AppDateTimeInput v-model="purchaseDate" helper-text="jj/mm/aaaa hh:mm" />
         </div>
         <div class="form-group">
           <label class="form-label">Notes</label>
@@ -225,7 +226,10 @@ async function submitEdit() {
                 </div>
               </td>
               <td>
-                <label class="price-update-check">
+                <label
+                  v-if="line.productId && Math.abs((line.unitPrice || 0) - line.catalogPurchasePrice) > 0.001"
+                  class="price-update-check"
+                >
                   <input
                     v-model="line.updateProductPrice"
                     type="checkbox"

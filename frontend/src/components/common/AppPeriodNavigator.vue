@@ -18,11 +18,15 @@ interface Props {
   modelValue?: PeriodNavigatorModel;
   initialGranularity?: PeriodGranularity;
   initialDate?: string;
+  variant?: 'card' | 'inline';
+  showRangeBadge?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   initialGranularity: 'month',
   initialDate: () => formatDateStr(new Date()),
+  variant: 'card',
+  showRangeBadge: true,
 });
 
 const emit = defineEmits<{
@@ -62,6 +66,14 @@ const quarters = [
 
 const computedRange = computed(() => {
   return computePeriodRange(granularity.value, referenceDate.value);
+});
+
+const formattedLabel = computed(() => {
+  const lbl = computedRange.value.label;
+  if (props.variant === 'inline' && granularity.value === 'month') {
+    return lbl.charAt(0).toLowerCase() + lbl.slice(1);
+  }
+  return lbl;
 });
 
 // Sync changes upward
@@ -170,7 +182,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="app-period-navigator" ref="popoverContainerRef">
+  <div :class="['app-period-navigator', `variant-${variant}`]" ref="popoverContainerRef">
     <div class="navigator-main-row">
       <!-- Part 1: Granularity Segmented Control -->
       <div class="granularity-segmented-control" role="tablist">
@@ -194,7 +206,7 @@ onUnmounted(() => {
           type="button"
           title="Période précédente"
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
             <polyline points="15 18 9 12 15 6" />
           </svg>
         </button>
@@ -206,14 +218,23 @@ onUnmounted(() => {
           type="button"
           :title="'Cliquer pour choisir directement une date'"
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="calendar-icon">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" class="calendar-icon">
             <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
             <line x1="16" y1="2" x2="16" y2="6" />
             <line x1="8" y1="2" x2="8" y2="6" />
             <line x1="3" y1="10" x2="21" y2="10" />
           </svg>
-          <span class="period-label-text">{{ computedRange.label }}</span>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" class="chevron-icon">
+          <span class="period-label-text">{{ formattedLabel }}</span>
+          <svg
+            v-if="variant !== 'inline'"
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            class="chevron-icon"
+          >
             <polyline points="6 9 12 15 18 9" />
           </svg>
         </button>
@@ -226,7 +247,7 @@ onUnmounted(() => {
           type="button"
           :title="computedRange.canStepForward ? 'Période suivante' : 'Période future non autorisée'"
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
             <polyline points="9 18 15 12 9 6" />
           </svg>
         </button>
@@ -247,8 +268,8 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- Part 3: Active Range Metadata Badge -->
-      <div class="range-dates-badge">
+      <!-- Part 3: Active Range Metadata Badge (optional, hidden in compact/inline mode) -->
+      <div v-if="showRangeBadge && variant !== 'inline'" class="range-dates-badge">
         <span class="badge-dot"></span>
         <span class="range-text font-mono">{{ computedRange.startDate }} &rarr; {{ computedRange.endDate }}</span>
       </div>
@@ -339,6 +360,110 @@ onUnmounted(() => {
   border-radius: var(--radius-md);
   padding: 10px 16px;
   box-shadow: var(--shadow-sm);
+}
+
+.app-period-navigator.variant-inline {
+  width: auto;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+.app-period-navigator.variant-inline .navigator-main-row {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.app-period-navigator.variant-inline .granularity-segmented-control {
+  background: transparent;
+  border: none;
+  padding: 0;
+  gap: 0;
+  border-radius: 8px;
+}
+
+.app-period-navigator.variant-inline .granularity-tab {
+  height: 34px;
+  padding: 0 12px;
+  background: #ffffff;
+  border: 1px solid #d4d4d4;
+  border-radius: 0;
+  margin-left: -1px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #4b5563;
+}
+
+.app-period-navigator.variant-inline .granularity-tab:first-child {
+  margin-left: 0;
+  border-top-left-radius: 8px;
+  border-bottom-left-radius: 8px;
+}
+
+.app-period-navigator.variant-inline .granularity-tab:last-child {
+  border-top-right-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+
+.app-period-navigator.variant-inline .granularity-tab:hover {
+  background: #f9fafb;
+  color: #111827;
+}
+
+.app-period-navigator.variant-inline .granularity-tab.active {
+  position: relative;
+  z-index: 1;
+  background: #f3f4f6;
+  color: #111827;
+  border-color: #a3a3a3;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.app-period-navigator.variant-inline .stepper-control-group {
+  gap: 4px;
+}
+
+.app-period-navigator.variant-inline .stepper-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid #d4d4d4;
+  background: #ffffff;
+  color: #374151;
+}
+
+.app-period-navigator.variant-inline .stepper-btn:hover:not(:disabled) {
+  background: #f9fafb;
+  border-color: #a3a3a3;
+}
+
+.app-period-navigator.variant-inline .period-label-trigger {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-period-navigator.variant-inline .period-label-trigger:hover {
+  background: #f9fafb;
+  border-color: #a3a3a3;
+}
+
+.app-period-navigator.variant-inline .calendar-icon {
+  color: #4b5563;
+}
+
+.app-period-navigator.variant-inline .quick-jump-popover {
+  left: 0;
+  transform: none;
 }
 
 .navigator-main-row {
