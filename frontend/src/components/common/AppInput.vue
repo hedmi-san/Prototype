@@ -103,11 +103,9 @@ function onInput(event: Event) {
 }
 
 .input-label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--color-text-primary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: #4b5563;
 }
 
 .required-star {
@@ -126,12 +124,12 @@ function onInput(event: Event) {
   height: 38px;
   padding: 8px 12px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--color-text-primary);
   background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .app-input:focus {

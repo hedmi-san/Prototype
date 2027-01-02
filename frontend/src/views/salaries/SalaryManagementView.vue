@@ -540,14 +540,14 @@ async function handleDelete() {
 
 .search-input {
   width: 100%;
-  height: 38px;
-  padding: 8px 12px 8px 36px;
-  background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
+  height: 36px;
+  padding: 0 12px 0 36px;
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   font-size: 13px;
   outline: none;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .search-input:focus {
@@ -579,19 +579,20 @@ async function handleDelete() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface);
-  color: var(--color-text-secondary);
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-dark);
+  background-color: #ffffff;
+  color: #374151;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .action-btn:hover {
-  background-color: var(--color-surface-hover);
-  color: var(--color-text-primary);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .action-edit:hover {
@@ -644,21 +645,19 @@ async function handleDelete() {
 }
 
 .input-label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--color-text-primary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: #4b5563;
 }
 
 .app-select {
   width: 100%;
   height: 38px;
-  padding: 8px 12px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-bg);
-  font-size: 13px;
+  border: 1px solid var(--color-border-dark);
+  background-color: #ffffff;
+  font-size: 13.5px;
   color: var(--color-text-primary);
   outline: none;
 }

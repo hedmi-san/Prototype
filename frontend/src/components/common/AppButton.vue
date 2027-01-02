@@ -63,21 +63,21 @@ withDefaults(defineProps<Props>(), {
 
 /* Sizes */
 .btn-sm {
-  padding: 6px 12px;
-  font-size: 12px;
-  height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  height: 34px;
 }
 
 .btn-md {
-  padding: 8px 16px;
+  padding: 0 14px;
   font-size: 13px;
-  height: 38px;
+  height: 36px;
 }
 
 .btn-lg {
-  padding: 10px 20px;
-  font-size: 14px;
-  height: 44px;
+  padding: 0 18px;
+  font-size: 13.5px;
+  height: 40px;
 }
 
 /* Variants */
@@ -85,6 +85,7 @@ withDefaults(defineProps<Props>(), {
   background-color: var(--color-primary);
   color: var(--color-text-inverse);
   border-color: var(--color-primary);
+  font-weight: 600;
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -93,46 +94,50 @@ withDefaults(defineProps<Props>(), {
 }
 
 .btn-secondary {
-  background-color: var(--color-surface);
-  color: var(--color-text-primary);
-  border-color: var(--color-border);
-}
-
-.btn-secondary:hover:not(:disabled) {
-  background-color: var(--color-surface-hover);
+  background-color: #ffffff;
+  color: #1f2937;
   border-color: var(--color-border-dark);
 }
 
+.btn-secondary:hover:not(:disabled) {
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
+}
+
 .btn-outline {
-  background-color: transparent;
-  color: var(--color-text-primary);
-  border-color: var(--color-border);
+  background-color: #ffffff;
+  color: #1f2937;
+  border-color: var(--color-border-dark);
 }
 
 .btn-outline:hover:not(:disabled) {
   background-color: var(--color-surface);
-  border-color: var(--color-border-dark);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .btn-danger {
-  background-color: var(--color-danger-bg);
-  color: var(--color-danger);
+  background-color: #fef2f2;
+  color: #dc2626;
   border-color: var(--color-danger-border);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background-color: #fee;
+  background-color: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
 }
 
 .btn-ghost {
   background-color: transparent;
-  color: var(--color-text-secondary);
+  color: #4b5563;
   border-color: transparent;
 }
 
 .btn-ghost:hover:not(:disabled) {
-  background-color: var(--color-surface);
-  color: var(--color-text-primary);
+  background-color: var(--color-surface-hover);
+  color: #111827;
 }
 
 .btn-spinner {

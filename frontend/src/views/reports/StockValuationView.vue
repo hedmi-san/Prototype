@@ -191,26 +191,24 @@ function handlePrint() {
 }
 
 .val-card {
-  background-color: var(--color-bg);
+  background-color: #ffffff;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 16px;
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .highlight-card {
-  background-color: var(--color-surface);
+  background-color: #ffffff;
   border-color: var(--color-border-dark);
 }
 
 .val-label {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--color-text-secondary);
-  letter-spacing: 0.05em;
 }
 
 .font-bold {

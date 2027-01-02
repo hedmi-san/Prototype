@@ -510,25 +510,24 @@ async function handleQuickDeactivate() {
 }
 
 .input-label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--color-text-primary);
-  text-transform: uppercase;
+  color: #4b5563;
 }
 
 .field-hint {
-  font-size: 11px;
-  color: var(--color-text-muted, #6b7280);
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
 }
 
 .app-select {
   width: 100%;
   height: 38px;
-  padding: 8px 12px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-bg);
-  font-size: 13px;
+  border: 1px solid var(--color-border-dark);
+  background-color: #ffffff;
+  font-size: 13.5px;
   color: var(--color-text-primary);
 }
 

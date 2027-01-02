@@ -256,9 +256,9 @@ function handlePrint() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 20px;
-  border-bottom: 2px solid var(--color-primary);
-  margin-bottom: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 18px;
 }
 
 .net-profit-badge {
@@ -268,6 +268,7 @@ function handlePrint() {
   padding: 12px 16px;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
+  font-variant-numeric: tabular-nums;
 }
 
 .bg-success-subtle {
@@ -296,20 +297,20 @@ function handlePrint() {
 }
 
 .section-row {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--color-text-secondary);
-  padding: 8px 0;
+  padding: 10px 0 6px;
 }
 
 .line-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--color-border-subtle);
-  font-size: 13px;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .line-indent {
@@ -323,10 +324,10 @@ function handlePrint() {
 }
 
 .final-total-row {
-  background-color: var(--color-bg-subtle);
+  background-color: var(--color-surface);
   padding: 16px 20px;
-  border: 2px solid var(--color-primary);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-dark);
+  border-radius: var(--radius-md);
 }
 
 .font-bold {

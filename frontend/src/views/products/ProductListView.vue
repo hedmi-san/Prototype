@@ -1706,22 +1706,23 @@ async function handleSaveProduct() {
 .header-export-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 38px;
+  gap: 7px;
+  height: 36px;
   padding: 0 14px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--color-text-primary, #111827);
-  background-color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #d1d5db);
-  border-radius: var(--radius-sm, 6px);
+  color: #1f2937;
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--transition-fast, 0.15s ease);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .header-export-btn:hover:not(:disabled) {
-  background-color: var(--color-surface-hover, #f3f4f6);
-  border-color: var(--color-border-dark, #9ca3af);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .header-export-btn:disabled {
@@ -1973,14 +1974,14 @@ async function handleSaveProduct() {
 
 .search-input {
   width: 100%;
-  height: 38px;
-  padding: 8px 32px 8px 36px;
+  height: 36px;
+  padding: 0 32px 0 36px;
   background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   font-size: 13px;
   outline: none;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .search-input:focus {
@@ -1993,17 +1994,17 @@ async function handleSaveProduct() {
 }
 
 .filter-select {
-  height: 38px;
-  padding: 8px 12px;
+  height: 36px;
+  padding: 0 12px;
   font-family: var(--font-sans);
   font-size: 13px;
   color: var(--color-text-primary);
   background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   outline: none;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast);
 }
 
 .filter-select:focus {
@@ -2080,21 +2081,24 @@ async function handleSaveProduct() {
 .icon-action-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 12px;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
   font-weight: 500;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  color: var(--color-text-primary);
-  transition: all var(--transition-fast);
+  color: #1f2937;
+  white-space: nowrap;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .icon-action-btn:hover {
-  background-color: var(--color-surface-hover);
-  border-color: var(--color-border-dark);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .icon-action-danger {
@@ -2186,26 +2190,29 @@ async function handleSaveProduct() {
   align-items: center;
   gap: 8px;
   height: 34px;
-  padding: 0 12px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: 9999px;
+  padding: 0 13px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #374151;
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .status-tab-pill:hover {
-  border-color: var(--color-border-dark);
-  color: var(--color-text-primary);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .status-tab-pill.active {
-  background-color: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #ffffff;
+  background-color: #ffffff;
+  border-color: var(--color-border-hover);
+  color: #111827;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
 .status-tab-count {
@@ -2213,18 +2220,20 @@ async function handleSaveProduct() {
   align-items: center;
   justify-content: center;
   min-width: 20px;
-  height: 18px;
+  height: 20px;
   padding: 0 6px;
-  border-radius: 9999px;
-  font-size: 11px;
-  font-weight: 700;
-  background-color: rgba(15, 23, 42, 0.08);
-  color: inherit;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  background-color: transparent;
+  color: #6b7280;
 }
 
 .status-tab-pill.active .status-tab-count {
-  background-color: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
+  background-color: #e5e7eb;
+  color: #111827;
+  font-weight: 600;
 }
 
 .delete-preview-loading {
@@ -2350,10 +2359,8 @@ async function handleSaveProduct() {
 }
 
 .pricing-tiers-title {
-  font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--color-text-primary);
 }
 
@@ -2382,20 +2389,20 @@ async function handleSaveProduct() {
 }
 
 .modal-select-label {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--color-text-primary);
+  color: #4b5563;
 }
 
 .modal-select {
   width: 100%;
   height: 38px;
-  padding: 8px 12px;
+  padding: 0 12px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--color-text-primary);
   background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   outline: none;
   cursor: pointer;

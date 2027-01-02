@@ -56,30 +56,31 @@ withDefaults(defineProps<Props>(), {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background-color: var(--color-bg);
-  box-shadow: var(--shadow-sm);
 }
 
 .app-table {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  font-size: 13px;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 :deep(th) {
-  padding: 12px 16px;
-  background-color: var(--color-surface);
-  color: var(--color-text-primary);
-  font-weight: 600;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  padding: 11px 14px;
+  background-color: #ffffff;
+  color: var(--color-text-secondary);
+  font-weight: 500;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
   border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
 }
 
 :deep(td) {
-  padding: 12px 16px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
   vertical-align: middle;
@@ -95,7 +96,7 @@ withDefaults(defineProps<Props>(), {
 
 .empty-cell {
   text-align: center;
-  padding: 48px 16px !important;
+  padding: 40px 16px !important;
 }
 
 .empty-state {

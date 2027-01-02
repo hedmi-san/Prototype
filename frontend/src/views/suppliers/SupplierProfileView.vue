@@ -707,18 +707,24 @@ function paymentMethodLabel(method: string): string {
 }
 
 .back-btn {
-  background: none;
-  border: none;
-  padding: 0;
-  color: #525252;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  background: #ffffff;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  padding: 0 12px;
+  color: #111827;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .back-btn:hover {
-  color: #171717;
-  text-decoration: underline;
+  background: #f9fafb;
+  border-color: #a3a3a3;
 }
 
 .title-row {
@@ -729,19 +735,21 @@ function paymentMethodLabel(method: string): string {
 }
 
 .code-pill {
-  background: #171717;
-  color: #ffffff;
+  background: #f3f4f6;
+  color: #374151;
   font-size: 12px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 9px;
+  border-radius: 6px;
 }
 
 .profile-title {
   margin: 0;
   font-size: 22px;
-  font-weight: 800;
-  color: #171717;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #111827;
 }
 
 .meta-line,
@@ -768,24 +776,16 @@ function paymentMethodLabel(method: string): string {
 
 .stat-card {
   background: #ffffff;
-  border: 1px solid #e5e5e5;
-  border-radius: 10px;
-  padding: 14px 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.balance-card.debt {
-  border-left: 4px solid #dc2626;
-}
-
 .balance-card.debt .stat-value {
   color: #b91c1c;
-}
-
-.balance-card.advance {
-  border-left: 4px solid #16a34a;
 }
 
 .balance-card.advance .stat-value {
@@ -793,15 +793,16 @@ function paymentMethodLabel(method: string): string {
 }
 
 .stat-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: #525252;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #6b7280;
 }
 
 .stat-value {
   font-size: 20px;
-  font-weight: 800;
-  color: #171717;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #111827;
 }
 
 .tabs-bar {
@@ -893,7 +894,7 @@ function paymentMethodLabel(method: string): string {
 
 .table-card {
   background: #ffffff;
-  border: 1px solid #e5e5e5;
+  border: 1px solid #e5e7eb;
   border-radius: 10px;
   overflow-x: auto;
 }
@@ -901,29 +902,31 @@ function paymentMethodLabel(method: string): string {
 .table-state {
   padding: 32px;
   text-align: center;
-  color: #737373;
+  color: #6b7280;
   font-size: 13.5px;
 }
 
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .data-table th,
 .data-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid #f0f0f0;
+  padding: 11px 14px;
+  border-bottom: 1px solid #f3f4f6;
   text-align: left;
 }
 
 .data-table th {
-  background: #fafafa;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #525252;
-  text-transform: uppercase;
+  background: #ffffff;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+  white-space: nowrap;
 }
 
 .text-right {

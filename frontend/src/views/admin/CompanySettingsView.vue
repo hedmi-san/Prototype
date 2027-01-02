@@ -643,7 +643,7 @@ async function handleSubmit() {
 /* Live Previews */
 .previews-col {
   position: sticky;
-  top: 80px;
+  top: 84px;
 }
 
 .preview-panel {
@@ -672,10 +672,8 @@ async function handleSubmit() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--color-text-secondary);
 }
 

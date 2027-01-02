@@ -9,6 +9,7 @@ import type { Product, Stock, Client, SellingPriceTier } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/formatters';
 import { printPosSale } from '../../utils/posPrint';
 import AppClientCombobox from '../../components/common/AppClientCombobox.vue';
+import AppDateTimeInput from '../../components/common/AppDateTimeInput.vue';
 import ConfirmDialog from '../../components/common/ConfirmDialog.vue';
 import ImageLightboxModal from '../../components/common/ImageLightboxModal.vue';
 import PosTicketBar from '../../components/sales/PosTicketBar.vue';
@@ -828,15 +829,14 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
 
           <!-- Compact Sale Date Row -->
           <div class="dock-section date-inline-section">
-            <label class="mini-field-label" for="pos-sale-date">Date</label>
-            <input
-              id="pos-sale-date"
-              v-model="activeTicket.saleDate"
-              type="datetime-local"
-              step="1"
-              class="compact-input date-compact-input"
-              @input="handleSaleDateInput"
-            />
+            <label class="mini-field-label">Date</label>
+            <div class="date-compact-input">
+              <AppDateTimeInput
+                v-model="activeTicket.saleDate"
+                helper-text=""
+                @update:model-value="handleSaleDateInput"
+              />
+            </div>
           </div>
 
           <!-- Payment Conditions -->
@@ -1066,9 +1066,8 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
   min-height: 0;
   background-color: var(--color-bg);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 10px;
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-lg);
+  padding: 12px;
 }
 
 .cart-table-container {
@@ -1137,15 +1136,14 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
   position: sticky;
   top: 0;
   z-index: 2;
-  background-color: var(--color-bg-subtle);
+  background-color: #ffffff;
   border-bottom: 1px solid var(--color-border);
-  padding: 7px 8px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--color-text-secondary);
   text-align: left;
+  white-space: nowrap;
 }
 
 .cart-table tbody td {
@@ -1487,9 +1485,8 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
   min-height: 0;
   background-color: var(--color-bg);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 10px;
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-lg);
+  padding: 12px;
 }
 
 .total-display-card {
@@ -1511,9 +1508,9 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
 }
 
 .tk-badge {
-  font-family: var(--font-mono);
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .tk-client-tag {
@@ -1576,11 +1573,9 @@ function handleGlobalKeyDown(event: KeyboardEvent) {
 }
 
 .dock-label {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--color-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: 12px;
+  font-weight: 500;
+  color: #4b5563;
 }
 
 .inline-solde-pill {

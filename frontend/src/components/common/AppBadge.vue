@@ -22,48 +22,43 @@ withDefaults(defineProps<Props>(), {
   align-items: center;
   gap: 4px;
   font-weight: 500;
-  border-radius: var(--radius-sm);
-  line-height: 1;
+  border-radius: 999px;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
 .badge-sm {
-  padding: 3px 6px;
-  font-size: 11px;
+  padding: 3px 9px;
+  font-size: 11.5px;
 }
 
 .badge-md {
-  padding: 4px 8px;
+  padding: 4px 10px;
   font-size: 12px;
 }
 
 .badge-neutral {
-  background-color: var(--color-surface);
-  color: var(--color-text-primary);
-  border: 1px solid var(--color-border);
+  background-color: #f3f4f6;
+  color: #374151;
 }
 
 .badge-success {
   background-color: var(--color-success-bg);
   color: var(--color-success);
-  border: 1px solid var(--color-success-border);
 }
 
 .badge-danger {
   background-color: var(--color-danger-bg);
   color: var(--color-danger);
-  border: 1px solid var(--color-danger-border);
 }
 
 .badge-warning {
   background-color: var(--color-warning-bg);
   color: var(--color-warning);
-  border: 1px solid var(--color-warning-border);
 }
 
 .badge-info {
   background-color: var(--color-info-bg);
   color: var(--color-info);
-  border: 1px solid var(--color-info-border);
 }
 </style>

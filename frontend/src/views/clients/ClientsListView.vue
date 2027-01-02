@@ -452,7 +452,7 @@ function onImportSuccess() {
   display: flex;
   align-items: center;
   gap: 14px;
-  background: var(--color-surface);
+  background: #ffffff;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: 16px 20px;
@@ -537,18 +537,20 @@ function onImportSuccess() {
 
 .search-input {
   width: 100%;
-  padding: 9px 12px 9px 36px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  height: 36px;
+  padding: 0 12px 0 36px;
+  background: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  border-radius: var(--radius-sm);
   color: var(--color-text-primary);
   font-size: 13px;
   outline: none;
-  transition: border-color var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .search-input:focus {
   border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
 }
 
 .filter-pills {
@@ -558,32 +560,35 @@ function onImportSuccess() {
 }
 
 .filter-pill {
-  padding: 6px 12px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full, 9999px);
-  color: var(--color-text-secondary);
-  font-size: 12px;
+  height: 34px;
+  padding: 0 13px;
+  background: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  border-radius: var(--radius-sm);
+  color: #374151;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .filter-pill:hover {
-  background: var(--color-bg-subtle);
-  color: var(--color-text-primary);
+  background: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .filter-pill.active {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #fff;
+  background: #f3f4f6;
+  border-color: var(--color-border-hover);
+  color: #111827;
+  font-weight: 600;
 }
 
 .table-card {
-  background: var(--color-surface);
+  background: #ffffff;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 
@@ -594,22 +599,24 @@ function onImportSuccess() {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .data-table th {
   text-align: left;
-  padding: 12px 16px;
+  padding: 11px 14px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--color-text-secondary);
-  background: var(--color-bg-subtle, rgba(0, 0, 0, 0.02));
+  background: #ffffff;
   border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
 }
 
 .data-table td {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--color-border-subtle, rgba(0, 0, 0, 0.04));
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
 }
 
@@ -619,17 +626,18 @@ function onImportSuccess() {
 }
 
 .clickable-row:hover {
-  background-color: var(--color-bg-subtle, rgba(0, 0, 0, 0.02));
+  background-color: #fafafa;
 }
 
 .code-badge {
-  font-family: monospace;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
-  font-weight: 600;
-  background: var(--color-bg-subtle);
-  padding: 3px 6px;
-  border-radius: var(--radius-xs);
-  color: var(--color-text-primary);
+  font-weight: 500;
+  background: #f3f4f6;
+  padding: 3px 7px;
+  border-radius: 6px;
+  color: #374151;
 }
 
 .client-cell {
@@ -652,13 +660,12 @@ function onImportSuccess() {
 }
 
 .fiscal-badge {
-  font-size: 10px;
-  font-family: var(--font-mono, monospace);
-  background: var(--color-bg-subtle, rgba(0, 0, 0, 0.05));
-  color: var(--color-text-secondary);
-  border: 1px solid var(--color-border);
-  padding: 1px 5px;
-  border-radius: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: #f3f4f6;
+  color: #4b5563;
+  padding: 1px 6px;
+  border-radius: 5px;
   font-weight: 500;
 }
 
@@ -687,30 +694,31 @@ function onImportSuccess() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-weight: 700;
-  font-size: 13px;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
+  font-weight: 600;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 10px;
+  border-radius: 999px;
 }
 
 .balance-badge.debt {
-  background: rgba(239, 68, 68, 0.1);
-  color: #ef4444;
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 
 .balance-badge.credit {
-  background: rgba(16, 185, 129, 0.1);
-  color: #10b981;
+  background: var(--color-success-bg);
+  color: var(--color-success);
 }
 
 .balance-badge.settled {
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
+  background: #f3f4f6;
+  color: #4b5563;
 }
 
 .badge-hint {
-  font-size: 10px;
-  opacity: 0.8;
+  font-size: 11px;
+  opacity: 0.85;
   font-weight: 500;
 }
 
@@ -722,27 +730,27 @@ function onImportSuccess() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--color-border-dark);
+  background: #ffffff;
+  color: #374151;
   border-radius: var(--radius-sm);
   cursor: pointer;
   margin-left: 6px;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .action-btn:hover {
-  background: var(--color-bg-subtle);
-  color: var(--color-text-primary);
-  border-color: var(--color-primary);
+  background: var(--color-surface);
+  color: #111827;
+  border-color: var(--color-border-hover);
 }
 
 .action-btn.payment:hover {
-  background: rgba(16, 185, 129, 0.1);
-  color: #10b981;
-  border-color: #10b981;
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  border-color: var(--color-success-border);
 }
 
 .text-right {

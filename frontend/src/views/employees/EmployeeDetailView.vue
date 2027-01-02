@@ -729,30 +729,32 @@ const totalSalaryLifetime = computed(() => {
 .back-link-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  background: transparent;
-  border: none;
+  gap: 6px;
+  height: 32px;
+  background: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  border-radius: var(--radius-sm);
   font-size: 13px;
   font-weight: 500;
-  color: var(--color-text-secondary);
+  color: #111827;
   cursor: pointer;
-  padding: 4px 0;
-  transition: color var(--transition-fast);
+  padding: 0 12px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .back-link-btn:hover {
-  color: var(--color-primary);
+  background: var(--color-surface);
+  border-color: var(--color-border-hover);
 }
 
 .profile-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background-color: var(--color-surface);
+  background-color: #ffffff;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: 20px 24px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
 
 .loading-state {
@@ -864,9 +866,9 @@ const totalSalaryLifetime = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background-color: var(--color-surface);
+  background-color: #ffffff;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: 16px 20px;
 }
 
@@ -892,11 +894,10 @@ const totalSalaryLifetime = computed(() => {
   display: flex;
   align-items: flex-start;
   gap: 14px;
-  background-color: var(--color-surface);
+  background-color: #ffffff;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: 18px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
 .kpi-icon-wrap {
@@ -922,11 +923,9 @@ const totalSalaryLifetime = computed(() => {
 }
 
 .kpi-label {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--color-text-secondary);
-  text-transform: uppercase;
-  font-weight: 600;
-  letter-spacing: 0.3px;
+  font-weight: 500;
 }
 
 .kpi-val-row {
@@ -968,10 +967,10 @@ const totalSalaryLifetime = computed(() => {
 }
 
 .insight-card {
-  background-color: var(--color-surface);
+  background-color: #ffffff;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 18px;
+  border-radius: var(--radius-lg);
+  padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1012,9 +1011,8 @@ const totalSalaryLifetime = computed(() => {
 }
 
 .salary-box-label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--color-text-secondary);
-  text-transform: uppercase;
   font-weight: 500;
 }
 
@@ -1161,22 +1159,21 @@ const totalSalaryLifetime = computed(() => {
 }
 
 .dossier-card {
-  background-color: var(--color-surface);
+  background-color: #ffffff;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 18px;
+  border-radius: var(--radius-lg);
+  padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
 .dossier-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
-  text-transform: uppercase;
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
   border-bottom: 1px solid var(--color-border);
-  padding-bottom: 8px;
+  padding-bottom: 10px;
   margin: 0;
 }
 
@@ -1210,20 +1207,19 @@ const totalSalaryLifetime = computed(() => {
 }
 
 .input-label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--color-text-primary);
-  text-transform: uppercase;
+  color: #4b5563;
 }
 
 .app-select {
   width: 100%;
   height: 38px;
-  padding: 8px 12px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-bg);
-  font-size: 13px;
+  border: 1px solid var(--color-border-dark);
+  background-color: #ffffff;
+  font-size: 13.5px;
 }
 
 .modal-error {

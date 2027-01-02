@@ -832,28 +832,30 @@ async function submitAdjustment() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: none;
-  border: none;
-  color: var(--color-primary);
+  height: 34px;
+  background: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  color: #111827;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  padding: 4px 8px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .back-link:hover {
   background: var(--color-surface);
+  border-color: var(--color-border-hover);
 }
 
 .profile-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
 }
 
 .client-header-card {
-  background: var(--color-surface);
+  background: #ffffff;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: 20px;
@@ -870,13 +872,14 @@ async function submitAdjustment() {
 }
 
 .client-badge-code {
-  font-family: monospace;
-  font-size: 14px;
-  font-weight: 700;
-  background: var(--color-primary-subtle, rgba(59, 130, 246, 0.1));
-  color: var(--color-primary);
-  padding: 6px 12px;
-  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 600;
+  background: #f3f4f6;
+  color: #111827;
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
 }
 
 .client-hero-title {
@@ -905,13 +908,12 @@ async function submitAdjustment() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
-  font-family: var(--font-mono, monospace);
-  background: var(--color-bg-subtle, rgba(0, 0, 0, 0.04));
-  color: var(--color-text-secondary);
-  border: 1px solid var(--color-border);
-  padding: 2px 7px;
-  border-radius: var(--radius-sm, 4px);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  background: #f3f4f6;
+  color: #4b5563;
+  padding: 2px 8px;
+  border-radius: 5px;
 }
 
 .meta-badge-item strong {
@@ -1018,7 +1020,7 @@ async function submitAdjustment() {
   align-items: flex-end;
   gap: 12px;
   flex-wrap: wrap;
-  background: var(--color-surface);
+  background: #ffffff;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: 14px 18px;
@@ -1031,19 +1033,20 @@ async function submitAdjustment() {
 }
 
 .filter-group label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  color: #4b5563;
 }
 
 .filter-select,
 .filter-input {
-  padding: 6px 10px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  height: 36px;
+  padding: 0 10px;
+  background: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  border-radius: var(--radius-sm);
   color: var(--color-text-primary);
-  font-size: 12px;
+  font-size: 13px;
   outline: none;
 }
 
@@ -1055,9 +1058,9 @@ async function submitAdjustment() {
 }
 
 .tab-table-card {
-  background: var(--color-surface);
+  background: #ffffff;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 
@@ -1069,24 +1072,26 @@ async function submitAdjustment() {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .ledger-table th,
 .data-table th {
   text-align: left;
-  padding: 10px 14px;
-  font-size: 11px;
-  font-weight: 600;
+  padding: 11px 14px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--color-text-secondary);
-  background: var(--color-bg-subtle, rgba(0, 0, 0, 0.02));
+  background: #ffffff;
   border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
 }
 
 .ledger-table td,
 .data-table td {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--color-border-subtle, rgba(0, 0, 0, 0.04));
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
 }
 
@@ -1163,8 +1168,9 @@ async function submitAdjustment() {
 }
 
 .ref-tag {
-  font-family: monospace;
-  font-size: 11px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
   color: var(--color-text-secondary);
 }
 
@@ -1189,7 +1195,8 @@ async function submitAdjustment() {
 }
 
 .font-mono {
-  font-family: monospace;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .font-bold {

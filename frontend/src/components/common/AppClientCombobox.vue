@@ -457,11 +457,11 @@ function handleClickOutside(event: MouseEvent) {
   display: flex;
   align-items: center;
   width: 100%;
-  height: 38px;
+  height: 40px;
   background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  transition: all var(--transition-fast);
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .combobox-input-wrapper:focus-within,
@@ -478,11 +478,11 @@ function handleClickOutside(event: MouseEvent) {
 
 .search-icon {
   position: absolute;
-  left: 10px;
+  left: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-text-secondary);
+  color: #737373;
   pointer-events: none;
   user-select: none;
 }
@@ -490,9 +490,9 @@ function handleClickOutside(event: MouseEvent) {
 .combobox-input {
   width: 100%;
   height: 100%;
-  padding: 8px 32px 8px 34px;
-  font-size: 13px;
-  color: var(--color-text-primary);
+  padding: 8px 40px 8px 36px;
+  font-size: 13.5px;
+  color: #111827;
   background: transparent;
   border: none;
   outline: none;
@@ -505,26 +505,27 @@ function handleClickOutside(event: MouseEvent) {
 
 .clear-btn {
   position: absolute;
-  right: 8px;
-  display: flex;
+  right: 5px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   font-size: 16px;
   line-height: 1;
-  color: var(--color-text-secondary);
-  background: transparent;
-  border: none;
-  border-radius: 50%;
+  color: #525252;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .clear-btn:hover {
-  background-color: var(--color-surface-hover);
-  color: var(--color-danger);
+  background-color: #f3f4f6;
+  border-color: #d1d5db;
+  color: #171717;
 }
 </style>
 
@@ -606,11 +607,12 @@ function handleClickOutside(event: MouseEvent) {
 }
 
 .client-floating-dropdown .client-code-tag {
-  font-family: monospace;
-  font-size: 11px;
-  font-weight: 700;
-  background: rgba(59, 130, 246, 0.1);
-  color: #2563eb;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #f3f4f6;
+  color: #4b5563;
   padding: 2px 6px;
   border-radius: 4px;
 }

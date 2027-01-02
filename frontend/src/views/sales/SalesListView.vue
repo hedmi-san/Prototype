@@ -12,6 +12,7 @@ import AppModal from '../../components/common/AppModal.vue';
 import AppInput from '../../components/common/AppInput.vue';
 import AppPeriodNavigator from '../../components/common/AppPeriodNavigator.vue';
 import AppPagination from '../../components/common/AppPagination.vue';
+import AppDateTimeInput from '../../components/common/AppDateTimeInput.vue';
 import ConfirmDialog from '../../components/common/ConfirmDialog.vue';
 import InvoiceDocument from '../../components/sales/InvoiceDocument.vue';
 import FactureDocument from '../../components/sales/FactureDocument.vue';
@@ -1056,14 +1057,8 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
       <div class="modal-form">
         <div class="form-row">
           <div class="app-input-group">
-            <label class="input-label">Date de Vente</label>
-            <input
-              v-model="editForm.saleDate"
-              type="datetime-local"
-              step="1"
-              class="app-input"
-              required
-            />
+            <label class="input-label">Date de vente</label>
+            <AppDateTimeInput v-model="editForm.saleDate" helper-text="jj/mm/aaaa hh:mm" />
           </div>
           <AppInput
             v-model="editForm.customerName"
@@ -1578,14 +1573,15 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
 
 .search-input {
   width: 100%;
-  height: 38px;
-  padding: 8px 12px 8px 36px;
+  height: 36px;
+  padding: 0 12px 0 36px;
   background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   font-size: 13px;
+  color: var(--color-text-primary);
   outline: none;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .search-input:focus {
@@ -1623,26 +1619,30 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
 .icon-action-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 12px;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
   font-weight: 500;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  color: var(--color-text-primary);
-  transition: all var(--transition-fast);
+  color: #1f2937;
+  white-space: nowrap;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .icon-action-btn:hover {
-  background-color: var(--color-surface-hover);
-  border-color: var(--color-border-dark);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .btn-danger-action:hover {
-  background-color: var(--color-danger-bg);
-  color: var(--color-danger);
+  background-color: #fef2f2;
+  color: #dc2626;
   border-color: var(--color-danger-border);
 }
 
@@ -1826,26 +1826,29 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
 }
 
 .status-pill {
-  padding: 5px 10px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full, 9999px);
-  color: var(--color-text-secondary);
-  font-size: 12px;
+  height: 34px;
+  padding: 0 12px;
+  background: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  border-radius: var(--radius-sm);
+  color: #374151;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .status-pill:hover {
-  background: var(--color-bg-subtle);
-  color: var(--color-text-primary);
+  background: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .status-pill.active {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #fff;
+  background: #f3f4f6;
+  border-color: var(--color-border-hover);
+  color: #111827;
+  font-weight: 600;
 }
 
 .client-link {
@@ -1853,7 +1856,7 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
   align-items: center;
   gap: 6px;
   text-decoration: none;
-  color: var(--color-primary);
+  color: var(--color-text-primary);
   transition: color var(--transition-fast);
 }
 
@@ -1862,35 +1865,43 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
 }
 
 .client-code-tag {
-  font-size: 10px;
-  font-family: monospace;
-  background: var(--color-bg-subtle);
-  padding: 1px 5px;
-  border-radius: 3px;
-  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: #f3f4f6;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: #4b5563;
 }
 
 .badge-payment {
   display: inline-flex;
   align-items: center;
-  font-size: 11px;
-  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .badge-payment.paid {
-  color: #10b981;
+  background-color: var(--color-success-bg);
+  color: var(--color-success);
 }
 
 .badge-payment.partial {
-  color: #f59e0b;
+  background-color: var(--color-warning-bg);
+  color: var(--color-warning);
 }
 
 .badge-payment.unpaid {
-  color: #ef4444;
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 
 .badge-payment.cancelled {
-  color: var(--color-text-secondary);
+  background-color: #f3f4f6;
+  color: #6b7280;
 }
 
 .modal-error {
@@ -2495,12 +2506,10 @@ function situationBadgeVariant(sit: string): 'success' | 'warning' | 'danger' {
 
 .combobox-section-title {
   padding: 8px 12px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: var(--color-text-muted);
-  background: var(--color-bg-subtle, #f8fafc);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
   display: flex;
   justify-content: space-between;

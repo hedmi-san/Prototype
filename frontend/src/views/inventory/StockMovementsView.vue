@@ -238,14 +238,15 @@ function getBadgeVariant(type?: string): 'neutral' | 'success' | 'danger' | 'war
 }
 
 .search-input, .filter-select {
-  height: 38px;
-  padding: 8px 12px;
+  height: 36px;
+  padding: 0 12px;
   background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   font-size: 13px;
+  color: var(--color-text-primary);
   outline: none;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .search-input {
@@ -279,18 +280,22 @@ function getBadgeVariant(type?: string): 'neutral' | 'success' | 'danger' | 'war
 .refresh-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  padding: 6px 12px;
+  gap: 7px;
+  height: 36px;
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  padding: 0 14px;
   border-radius: var(--radius-sm);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
-  color: var(--color-text-primary);
-  transition: all var(--transition-fast);
+  color: #1f2937;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .refresh-btn:hover {
-  background-color: var(--color-surface-hover);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 </style>

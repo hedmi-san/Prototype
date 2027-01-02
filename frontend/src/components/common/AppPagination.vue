@@ -16,7 +16,7 @@ const props = withDefaults(defineProps<Props>(), {
   loading: false,
   pageSizes: () => [25, 50, 100],
   itemLabel: 'enregistrements',
-  compactSinglePage: false,
+  compactSinglePage: true,
 });
 
 const emit = defineEmits<{

@@ -25,8 +25,8 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   initialGranularity: 'month',
   initialDate: () => formatDateStr(new Date()),
-  variant: 'card',
-  showRangeBadge: true,
+  variant: 'inline',
+  showRangeBadge: false,
 });
 
 const emit = defineEmits<{

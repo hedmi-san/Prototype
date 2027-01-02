@@ -391,45 +391,54 @@ function getStatusBadge(status?: EmployeeStatus | string) {
   display: flex;
   align-items: center;
   gap: 8px;
-  border-bottom: 1px solid var(--color-border);
-  padding-bottom: 8px;
   overflow-x: auto;
+  padding-bottom: 2px;
 }
 
 .status-tab-btn {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 14px;
+  height: 34px;
+  padding: 0 13px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--color-text-secondary);
-  background: transparent;
-  border: 1px solid transparent;
+  color: #374151;
+  background: #ffffff;
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  white-space: nowrap;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .status-tab-btn:hover {
-  background-color: var(--color-surface-hover);
-  color: var(--color-text-primary);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .status-tab-btn.active {
-  background-color: var(--color-surface);
-  border-color: var(--color-border);
-  color: var(--color-primary);
+  background-color: #ffffff;
+  border-color: var(--color-border-hover);
+  color: #111827;
   font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
 .tab-count {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 10px;
-  background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
-  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: transparent;
+  color: #6b7280;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-tab-btn.active .tab-count {
+  background-color: #e5e7eb;
+  color: #111827;
+  font-weight: 600;
 }
 
 .status-dot {
@@ -465,10 +474,10 @@ function getStatusBadge(status?: EmployeeStatus | string) {
 
 .search-input {
   width: 100%;
-  height: 38px;
-  padding: 8px 12px 8px 36px;
-  background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
+  height: 36px;
+  padding: 0 12px 0 36px;
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   font-size: 13px;
   outline: none;
@@ -476,6 +485,7 @@ function getStatusBadge(status?: EmployeeStatus | string) {
 
 .search-input:focus {
   border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
 }
 
 .employee-row {
@@ -536,30 +546,35 @@ function getStatusBadge(status?: EmployeeStatus | string) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
-  font-size: 12px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
   font-weight: 500;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  color: var(--color-text-primary);
-  transition: all var(--transition-fast);
+  color: #1f2937;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .icon-action-btn:hover {
-  background-color: var(--color-surface-hover);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .icon-action-btn.primary-action {
-  background-color: var(--color-primary-bg, #eff6ff);
-  color: var(--color-primary);
-  border-color: var(--color-primary-border, #bfdbfe);
+  background-color: #ffffff;
+  color: #111827;
+  border-color: var(--color-border-dark);
+  font-weight: 500;
 }
 
 .icon-action-btn.primary-action:hover {
-  background-color: var(--color-primary);
-  color: #ffffff;
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 .modal-form {
@@ -581,20 +596,19 @@ function getStatusBadge(status?: EmployeeStatus | string) {
 }
 
 .input-label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--color-text-primary);
-  text-transform: uppercase;
+  color: #4b5563;
 }
 
 .app-select {
   width: 100%;
   height: 38px;
-  padding: 8px 12px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-bg);
-  font-size: 13px;
+  border: 1px solid var(--color-border-dark);
+  background-color: #ffffff;
+  font-size: 13.5px;
 }
 
 .modal-error {

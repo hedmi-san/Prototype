@@ -191,13 +191,18 @@ async function fetchLogs() {
 
 .search-input {
   width: 100%;
-  height: 38px;
-  padding: 8px 12px 8px 36px;
-  background-color: var(--color-bg);
-  border: 1px solid var(--color-border);
+  height: 36px;
+  padding: 0 12px 0 36px;
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
   border-radius: var(--radius-sm);
   font-size: 13px;
   outline: none;
+}
+
+.search-input:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
 }
 
 .description-cell {
@@ -217,17 +222,22 @@ async function fetchLogs() {
 .refresh-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  padding: 6px 12px;
+  gap: 7px;
+  height: 36px;
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  padding: 0 14px;
   border-radius: var(--radius-sm);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
-  color: var(--color-text-primary);
+  color: #1f2937;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .refresh-btn:hover {
-  background-color: var(--color-surface-hover);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 </style>

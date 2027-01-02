@@ -91,9 +91,9 @@ const maxTrendAmount = computed(() => {
     <!-- Primary Metric Cards Grid -->
     <div class="metrics-grid">
       <!-- 1. Period Sales (Dynamic according to selected range) -->
-      <div class="metric-card highlight-card">
+      <div class="metric-card">
         <div class="card-top">
-          <span class="metric-label">VENTES DE LA PÉRIODE</span>
+          <span class="metric-label">Ventes de la période</span>
           <div
             v-if="metrics && metrics.salesGrowthPercentage !== undefined"
             :class="[
@@ -126,7 +126,7 @@ const maxTrendAmount = computed(() => {
       <!-- 2. Estimated Net Profit in Period -->
       <div class="metric-card">
         <div class="card-top">
-          <span class="metric-label">BÉNÉFICE NET ESTIMÉ</span>
+          <span class="metric-label">Bénéfice net estimé</span>
           <span class="metric-sub text-caption">{{
             activeRange?.label || metrics?.periodLabel
           }}</span>
@@ -158,7 +158,7 @@ const maxTrendAmount = computed(() => {
       <!-- 3. Physical Stock Valuation -->
       <div class="metric-card">
         <div class="card-top">
-          <span class="metric-label">VALORISATION DU STOCK</span>
+          <span class="metric-label">Valorisation du stock</span>
           <span class="text-caption text-muted"
             >{{ formatNumber(metrics?.totalStockItems) }} unités</span
           >
@@ -180,7 +180,7 @@ const maxTrendAmount = computed(() => {
 
       <!-- 4. Stock Health & Alerts -->
       <div class="metric-card">
-        <span class="metric-label">SANTÉ DU STOCK</span>
+        <span class="metric-label">Santé du stock</span>
         <div v-if="loading">
           <AppSkeleton height="32px" width="120px" />
         </div>
@@ -384,21 +384,24 @@ const maxTrendAmount = computed(() => {
 .refresh-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  padding: 8px 14px;
+  gap: 7px;
+  height: 36px;
+  background-color: #ffffff;
+  border: 1px solid var(--color-border-dark);
+  padding: 0 14px;
   border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  color: var(--color-text-primary);
-  transition: all var(--transition-fast);
+  color: #1f2937;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .refresh-btn:hover {
-  background-color: var(--color-surface-hover);
-  border-color: var(--color-border-dark);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-hover);
+  color: #111827;
 }
 
 /* Metric Cards */
@@ -411,54 +414,51 @@ const maxTrendAmount = computed(() => {
 .metric-card {
   background-color: var(--color-bg);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 16px;
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   position: relative;
 }
 
-.highlight-card {
-  border-left: 4px solid var(--color-primary);
-}
-
 .card-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
 .growth-badge {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 10px;
-  font-family: monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
 }
 
 .growth-badge.positive {
-  background-color: rgba(16, 185, 129, 0.15);
-  color: #059669;
+  background-color: var(--color-success-bg);
+  color: var(--color-success);
 }
 
 .growth-badge.negative {
-  background-color: rgba(239, 68, 68, 0.15);
-  color: #dc2626;
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 
 .metric-label {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--color-text-secondary);
-  letter-spacing: 0.05em;
 }
 
 .metric-value {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 700;
-  color: var(--color-primary);
+  letter-spacing: -0.02em;
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .text-success {
@@ -500,9 +500,8 @@ const maxTrendAmount = computed(() => {
 .section-card {
   background-color: var(--color-bg);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: 20px;
-  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -595,9 +594,9 @@ const maxTrendAmount = computed(() => {
 .bar-date-label {
   position: absolute;
   bottom: -20px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--color-text-secondary);
-  font-family: monospace;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -605,14 +604,14 @@ const maxTrendAmount = computed(() => {
   display: none;
   position: absolute;
   top: -24px;
-  background-color: #1e293b;
+  background-color: #171717;
   color: #ffffff;
-  font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 4px;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 5px;
   white-space: nowrap;
   pointer-events: none;
-  font-family: monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .trend-bar-column:hover .bar-amount-tooltip {
