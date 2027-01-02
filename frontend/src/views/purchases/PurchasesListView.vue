@@ -25,10 +25,19 @@ const loading = ref(true);
 const exporting = ref(false);
 const errorBanner = ref('');
 
-const searchQuery = ref('');
-const statusFilter = ref<'' | PurchaseStatus>('');
+function parseStatusFromQuery(val: unknown): '' | PurchaseStatus {
+  const qStatus = String(val || '').toUpperCase();
+  if (qStatus === 'PENDING' || qStatus === 'CONFIRMED' || qStatus === 'COMPLETED' || qStatus === 'CANCELLED') {
+    return qStatus;
+  }
+  return '';
+}
+
+const searchQuery = ref(typeof route.query.search === 'string' ? route.query.search : '');
+const statusFilter = ref<'' | PurchaseStatus>(parseStatusFromQuery(route.query.status));
 const paymentStatusFilter = ref('');
 const activeRange = ref<ComputedPeriodRange | null>(null);
+const hasInitialFetched = ref(false);
 const page = ref(1);
 const limit = ref(25);
 const total = ref(0);
@@ -112,6 +121,7 @@ function handleExportRowPdf(pur: Purchase) {
 
 const canCancelOrDelete = computed(() => authStore.role === 'ADMIN' || authStore.role === 'MANAGER');
 const showPaymentFilter = computed(() => statusFilter.value === '' || statusFilter.value === 'COMPLETED');
+const isPreReceptionTab = computed(() => statusFilter.value === 'PENDING' || statusFilter.value === 'CONFIRMED');
 
 function isPreReception(pur: Purchase | null | undefined): boolean {
   return Boolean(pur && (pur.status === 'PENDING' || pur.status === 'CONFIRMED'));
@@ -119,20 +129,13 @@ function isPreReception(pur: Purchase | null | undefined): boolean {
 
 let searchTimeout: any = null;
 
-function applyInitialStatusFromQuery() {
-  const qStatus = String(route.query.status || '').toUpperCase();
-  if (qStatus === 'PENDING' || qStatus === 'CONFIRMED' || qStatus === 'COMPLETED' || qStatus === 'CANCELLED') {
-    statusFilter.value = qStatus;
-  }
-}
-
 onMounted(() => {
   document.addEventListener('click', onGlobalClick);
   document.addEventListener('keydown', onGlobalKeydown);
   window.addEventListener('scroll', closeExportMenu, true);
   window.addEventListener('resize', closeExportMenu);
-  applyInitialStatusFromQuery();
-  if (!activeRange.value) {
+  if (!hasInitialFetched.value) {
+    hasInitialFetched.value = true;
     fetchPurchases();
   }
 });
@@ -157,6 +160,26 @@ watch(paymentStatusFilter, () => {
   fetchPurchases();
 });
 
+watch(
+  () => [route.query.status, route.query.search],
+  ([newStatus, newSearch]) => {
+    const parsedStatus = parseStatusFromQuery(newStatus);
+    const parsedSearch = typeof newSearch === 'string' ? newSearch : '';
+    const statusChanged = statusFilter.value !== parsedStatus;
+    const searchChanged = searchQuery.value !== parsedSearch;
+    if (statusChanged) {
+      statusFilter.value = parsedStatus;
+    }
+    if (searchChanged) {
+      searchQuery.value = parsedSearch;
+      if (!statusChanged) {
+        page.value = 1;
+        fetchPurchases();
+      }
+    }
+  }
+);
+
 function onSearchInput() {
   clearTimeout(searchTimeout);
   searchTimeout = setTimeout(() => {
@@ -167,6 +190,10 @@ function onSearchInput() {
 
 function onPeriodChange(range: ComputedPeriodRange) {
   activeRange.value = range;
+  if (isPreReceptionTab.value && hasInitialFetched.value) {
+    return;
+  }
+  hasInitialFetched.value = true;
   page.value = 1;
   fetchPurchases();
 }
@@ -184,6 +211,7 @@ async function fetchPurchases() {
     const res = await purchaseService.getPurchases({
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
+      includeOpenOrders: activeRange.value?.isCurrentPeriod ? true : undefined,
       status: statusFilter.value || undefined,
       paymentStatus: showPaymentFilter.value ? (paymentStatusFilter.value || undefined) : undefined,
       search: searchQuery.value.trim() || undefined,
@@ -210,6 +238,7 @@ async function handleExportCsv() {
     await purchaseService.exportPurchasesCsv({
       startDate: activeRange.value?.startDate,
       endDate: activeRange.value?.endDate,
+      includeOpenOrders: activeRange.value?.isCurrentPeriod ? true : undefined,
       status: statusFilter.value || undefined,
       paymentStatus: showPaymentFilter.value ? (paymentStatusFilter.value || undefined) : undefined,
       search: searchQuery.value.trim() || undefined,
@@ -345,8 +374,6 @@ function statusBadgeLabel(pur: Purchase): string {
 
     <div v-if="errorBanner" class="error-banner">{{ errorBanner }}</div>
 
-    <AppPeriodNavigator initial-granularity="month" @change="onPeriodChange" />
-
     <!-- Lifecycle Status Tabs -->
     <div class="status-tabs-container">
       <button
@@ -396,11 +423,24 @@ function statusBadgeLabel(pur: Purchase): string {
       </button>
     </div>
 
+    <AppPeriodNavigator v-show="!isPreReceptionTab" initial-granularity="month" @change="onPeriodChange" />
+
+    <div v-if="isPreReceptionTab" class="open-orders-banner">
+      <span class="open-orders-dot"></span>
+      <span>
+        {{
+          statusFilter === 'PENDING'
+            ? "Toutes les commandes en attente sont affichées (toutes périodes confondues) — elles correspondent aux quantités « en commande » du stock."
+            : "Toutes les commandes confirmées en attente de réception sont affichées (toutes périodes confondues)."
+        }}
+      </span>
+    </div>
+
     <div class="filter-bar">
       <input
         v-model="searchQuery"
         type="text"
-        placeholder="Rechercher par N° achat, réf. BL/Facture, fournisseur..."
+        placeholder="Rechercher par N° achat, réf. BL/Facture, fournisseur, produit..."
         class="search-input"
         @input="onSearchInput"
       />
@@ -414,7 +454,9 @@ function statusBadgeLabel(pur: Purchase): string {
 
     <div class="table-card">
       <div v-if="loading" class="table-state">Chargement des achats...</div>
-      <div v-else-if="purchases.length === 0" class="table-state">Aucun bon d'achat trouvé sur cette période.</div>
+      <div v-else-if="purchases.length === 0" class="table-state">
+        {{ isPreReceptionTab ? "Aucun bon d'achat ouvert trouvé." : "Aucun bon d'achat trouvé sur cette période." }}
+      </div>
       <table v-else class="data-table">
         <thead>
           <tr>
@@ -793,6 +835,26 @@ function statusBadgeLabel(pur: Purchase): string {
   padding: 11px 14px;
   border-radius: 8px;
   font-size: 13px;
+}
+
+.open-orders-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #1e40af;
+}
+
+.open-orders-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2563eb;
+  flex-shrink: 0;
 }
 
 .filter-bar {

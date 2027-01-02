@@ -579,6 +579,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
     const status = req.query.status as string | undefined;
     const startDate = req.query.startDate as string | undefined;
     const endDate = req.query.endDate as string | undefined;
+    const includeOpenOrders = req.query.includeOpenOrders === 'true';
     const search = (req.query.search as string | undefined)?.trim();
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 25));
@@ -590,38 +591,10 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
       LEFT JOIN suppliers sup ON pur.supplier_id = sup.id
     `;
 
-    const buildFilterClauses = (includeStatusAndPayment: boolean) => {
-      const clauses: string[] = [];
-      const p: any[] = [];
-
+    const appendCommonFilters = (clauses: string[], p: any[]) => {
       if (supplierId) {
         p.push(supplierId);
         clauses.push(`pur.supplier_id = $${p.length}`);
-      }
-
-      if (includeStatusAndPayment && paymentStatus) {
-        p.push(paymentStatus);
-        clauses.push(`pur.payment_status = $${p.length}`);
-        if (paymentStatus === 'PAID' || paymentStatus === 'PARTIALLY_PAID' || paymentStatus === 'UNPAID') {
-          clauses.push(`pur.status = 'COMPLETED'`);
-        }
-      }
-
-      if (includeStatusAndPayment && status) {
-        p.push(status);
-        clauses.push(`pur.status = $${p.length}`);
-      }
-
-      if (startDate) {
-        const formattedStart = startDate.length === 10 ? `${startDate} 00:00:00` : startDate;
-        p.push(formattedStart);
-        clauses.push(`COALESCE(pur.purchase_date, pur.created_at) >= $${p.length}`);
-      }
-
-      if (endDate) {
-        const formattedEnd = endDate.length === 10 ? `${endDate} 23:59:59` : endDate;
-        p.push(formattedEnd);
-        clauses.push(`COALESCE(pur.purchase_date, pur.created_at) <= $${p.length}`);
       }
 
       if (search) {
@@ -630,30 +603,92 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
         const p3 = p.length + 3;
         const p4 = p.length + 4;
         const p5 = p.length + 5;
-        clauses.push(`(pur.purchase_number ILIKE $${p1} OR COALESCE(pur.supplier_invoice_number, '') ILIKE $${p2} OR pur.supplier_name ILIKE $${p3} OR sup.name ILIKE $${p4} OR sup.code ILIKE $${p5})`);
+        const p6 = p.length + 6;
+        const p7 = p.length + 7;
+        clauses.push(
+          `(pur.purchase_number ILIKE $${p1} OR COALESCE(pur.supplier_invoice_number, '') ILIKE $${p2} OR pur.supplier_name ILIKE $${p3} OR sup.name ILIKE $${p4} OR sup.code ILIKE $${p5} OR EXISTS (SELECT 1 FROM purchase_items pi_s JOIN products pr_s ON pr_s.id = pi_s.product_id WHERE pi_s.purchase_id = pur.id AND (pr_s.name ILIKE $${p6} OR pr_s.reference ILIKE $${p7})))`
+        );
         const pattern = `%${search}%`;
-        p.push(pattern, pattern, pattern, pattern, pattern);
+        p.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
       }
-
-      return {
-        whereSql: clauses.length > 0 ? ' WHERE ' + clauses.join(' AND ') : '',
-        params: p,
-      };
     };
 
-    const { whereSql, params } = buildFilterClauses(true);
-    const { whereSql: countsWhereSql, params: countsParams } = buildFilterClauses(false);
+    const appendDateExpr = (p: any[]): string | null => {
+      const dateParts: string[] = [];
+      if (startDate) {
+        const formattedStart = startDate.length === 10 ? `${startDate} 00:00:00` : startDate;
+        p.push(formattedStart);
+        dateParts.push(`COALESCE(pur.purchase_date, pur.created_at) >= $${p.length}`);
+      }
+      if (endDate) {
+        const formattedEnd = endDate.length === 10 ? `${endDate} 23:59:59` : endDate;
+        p.push(formattedEnd);
+        dateParts.push(`COALESCE(pur.purchase_date, pur.created_at) <= $${p.length}`);
+      }
+      return dateParts.length > 0 ? dateParts.join(' AND ') : null;
+    };
+
+    // List filter clauses: pre-reception open orders (PENDING / CONFIRMED) are never hidden by period filters
+    const listClauses: string[] = [];
+    const params: any[] = [];
+    appendCommonFilters(listClauses, params);
+
+    if (paymentStatus) {
+      params.push(paymentStatus);
+      listClauses.push(`pur.payment_status = $${params.length}`);
+      if (paymentStatus === 'PAID' || paymentStatus === 'PARTIALLY_PAID' || paymentStatus === 'UNPAID') {
+        listClauses.push(`pur.status = 'COMPLETED'`);
+      }
+    }
+
+    if (status) {
+      params.push(status);
+      listClauses.push(`pur.status = $${params.length}`);
+    }
+
+    const isPreReceptionFilter = status === 'PENDING' || status === 'CONFIRMED';
+    if (!isPreReceptionFilter) {
+      const dateExpr = appendDateExpr(params);
+      if (dateExpr) {
+        if (!status && includeOpenOrders) {
+          listClauses.push(`(pur.status IN ('PENDING', 'CONFIRMED') OR (${dateExpr}))`);
+        } else {
+          listClauses.push(`(${dateExpr})`);
+        }
+      }
+    }
+
+    const whereSql = listClauses.length > 0 ? ' WHERE ' + listClauses.join(' AND ') : '';
+
+    // Status tab counts: PENDING & CONFIRMED always reflect all open orders regardless of period
+    const countsClauses: string[] = [];
+    const countsParams: any[] = [];
+    appendCommonFilters(countsClauses, countsParams);
+    const countsDateExpr = appendDateExpr(countsParams);
+    const countsWhereSql = countsClauses.length > 0 ? ' WHERE ' + countsClauses.join(' AND ') : '';
+    const allCountFilter = countsDateExpr
+      ? includeOpenOrders
+        ? `FILTER (WHERE pur.status IN ('PENDING', 'CONFIRMED') OR (${countsDateExpr}))`
+        : `FILTER (WHERE ${countsDateExpr})`
+      : '';
+    const completedCountFilter = countsDateExpr
+      ? `FILTER (WHERE pur.status = 'COMPLETED' AND (${countsDateExpr}))`
+      : `FILTER (WHERE pur.status = 'COMPLETED')`;
+    const cancelledCountFilter = countsDateExpr
+      ? `FILTER (WHERE pur.status = 'CANCELLED' AND (${countsDateExpr}))`
+      : `FILTER (WHERE pur.status = 'CANCELLED')`;
+
     const baseFromWhere = `${baseJoin}${whereSql}`;
 
     const [countRes, statusCountsRes] = await Promise.all([
       query(`SELECT COUNT(*) as count ${baseFromWhere}`, params),
       query(`
         SELECT
-          COUNT(*) as all_count,
+          COUNT(*) ${allCountFilter} as all_count,
           COUNT(*) FILTER (WHERE pur.status = 'PENDING') as pending_count,
           COUNT(*) FILTER (WHERE pur.status = 'CONFIRMED') as confirmed_count,
-          COUNT(*) FILTER (WHERE pur.status = 'COMPLETED') as completed_count,
-          COUNT(*) FILTER (WHERE pur.status = 'CANCELLED') as cancelled_count
+          COUNT(*) ${completedCountFilter} as completed_count,
+          COUNT(*) ${cancelledCountFilter} as cancelled_count
         ${baseJoin}${countsWhereSql}
       `, countsParams),
     ]);
@@ -751,6 +786,7 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
     const status = req.query.status as string | undefined;
     const startDate = req.query.startDate as string | undefined;
     const endDate = req.query.endDate as string | undefined;
+    const includeOpenOrders = req.query.includeOpenOrders === 'true';
     const search = (req.query.search as string | undefined)?.trim();
 
     let baseFromWhere = `
@@ -776,15 +812,27 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
       params.push(status);
       whereClauses.push(`pur.status = $${params.length}`);
     }
-    if (startDate) {
-      const formattedStart = startDate.length === 10 ? `${startDate} 00:00:00` : startDate;
-      params.push(formattedStart);
-      whereClauses.push(`COALESCE(pur.purchase_date, pur.created_at) >= $${params.length}`);
-    }
-    if (endDate) {
-      const formattedEnd = endDate.length === 10 ? `${endDate} 23:59:59` : endDate;
-      params.push(formattedEnd);
-      whereClauses.push(`COALESCE(pur.purchase_date, pur.created_at) <= $${params.length}`);
+    const isPreReceptionFilter = status === 'PENDING' || status === 'CONFIRMED';
+    if (!isPreReceptionFilter) {
+      const dateParts: string[] = [];
+      if (startDate) {
+        const formattedStart = startDate.length === 10 ? `${startDate} 00:00:00` : startDate;
+        params.push(formattedStart);
+        dateParts.push(`COALESCE(pur.purchase_date, pur.created_at) >= $${params.length}`);
+      }
+      if (endDate) {
+        const formattedEnd = endDate.length === 10 ? `${endDate} 23:59:59` : endDate;
+        params.push(formattedEnd);
+        dateParts.push(`COALESCE(pur.purchase_date, pur.created_at) <= $${params.length}`);
+      }
+      if (dateParts.length > 0) {
+        const dateExpr = dateParts.join(' AND ');
+        if (!status && includeOpenOrders) {
+          whereClauses.push(`(pur.status IN ('PENDING', 'CONFIRMED') OR (${dateExpr}))`);
+        } else {
+          whereClauses.push(`(${dateExpr})`);
+        }
+      }
     }
     if (search) {
       const p1 = params.length + 1;
@@ -792,9 +840,13 @@ router.get('/export/csv', authenticate, async (req: AuthRequest, res) => {
       const p3 = params.length + 3;
       const p4 = params.length + 4;
       const p5 = params.length + 5;
-      whereClauses.push(`(pur.purchase_number ILIKE $${p1} OR COALESCE(pur.supplier_invoice_number, '') ILIKE $${p2} OR pur.supplier_name ILIKE $${p3} OR sup.name ILIKE $${p4} OR sup.code ILIKE $${p5})`);
+      const p6 = params.length + 6;
+      const p7 = params.length + 7;
+      whereClauses.push(
+        `(pur.purchase_number ILIKE $${p1} OR COALESCE(pur.supplier_invoice_number, '') ILIKE $${p2} OR pur.supplier_name ILIKE $${p3} OR sup.name ILIKE $${p4} OR sup.code ILIKE $${p5} OR EXISTS (SELECT 1 FROM purchase_items pi_s JOIN products pr_s ON pr_s.id = pi_s.product_id WHERE pi_s.purchase_id = pur.id AND (pr_s.name ILIKE $${p6} OR pr_s.reference ILIKE $${p7})))`
+      );
       const pattern = `%${search}%`;
-      params.push(pattern, pattern, pattern, pattern, pattern);
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
     }
 
     if (whereClauses.length > 0) {

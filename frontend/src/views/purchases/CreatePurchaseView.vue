@@ -586,13 +586,6 @@ function resetForNewPurchase() {
 
     <template v-else>
       <div v-if="errorMessage" class="error-banner">{{ errorMessage }}</div>
-
-      <div v-if="canConfirmOrder" class="confirm-guide-banner">
-        <strong>Comparaison des prix fournisseur :</strong> comparez chaque prix offert avec votre dernier prix d'achat.
-        Retirez (<strong>×</strong>) les articles trop chers pour les commander chez un autre fournisseur, renseignez les prix retenus, puis confirmez la commande.
-        Le prix d'achat catalogue sera mis à jour à la réception afin de préserver la valorisation du stock existant.
-      </div>
-
       <div :class="['purchase-layout', { 'order-layout': isOrderMode }]">
         <!-- Left: Supplier & Items -->
         <div class="main-col">

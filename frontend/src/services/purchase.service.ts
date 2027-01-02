@@ -19,6 +19,7 @@ export interface PurchaseQueryParams extends PaginationParams {
   status?: string;
   startDate?: string;
   endDate?: string;
+  includeOpenOrders?: boolean;
   search?: string;
 }
 

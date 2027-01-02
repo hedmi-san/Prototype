@@ -204,6 +204,21 @@ function createOrderFromSelection() {
   router.push('/purchases/orders/new');
 }
 
+function openOnOrderPurchases(stock: Stock) {
+  const pending = Number(stock.onOrderPending || 0);
+  const confirmed = Number(stock.onOrderConfirmed || 0);
+  const query: Record<string, string> = {};
+  if (pending > 0 && confirmed === 0) {
+    query.status = 'PENDING';
+  } else if (confirmed > 0 && pending === 0) {
+    query.status = 'CONFIRMED';
+  }
+  if (stock.productReference) {
+    query.search = stock.productReference;
+  }
+  router.push({ path: '/purchases', query });
+}
+
 function mapStockToProduct(s: Stock): Product {
   return {
     id: s.productId,
@@ -684,13 +699,15 @@ async function handleSaveReceipt() {
             <div class="font-mono font-bold" :class="{ 'text-danger': stock.physicalQuantity < 0 }">
               {{ formatNumber(stock.physicalQuantity) }}
             </div>
-            <div
+            <button
               v-if="(stock.onOrderQuantity || 0) > 0"
+              type="button"
               class="on-order-pill font-mono"
-              :title="`En attente : ${formatNumber(stock.onOrderPending || 0)} · Confirmé : ${formatNumber(stock.onOrderConfirmed || 0)}`"
+              :title="`En attente : ${formatNumber(stock.onOrderPending || 0)} · Confirmé : ${formatNumber(stock.onOrderConfirmed || 0)} — Cliquer pour voir les bons d'achat`"
+              @click="openOnOrderPurchases(stock)"
             >
               +{{ formatNumber(stock.onOrderQuantity || 0) }} en commande
-            </div>
+            </button>
           </td>
           <td class="font-mono">
             <template v-if="stock.productBoxSize && stock.productBoxSize > 0">
@@ -1085,7 +1102,13 @@ async function handleSaveReceipt() {
   background-color: #eff6ff;
   border: 1px solid #bfdbfe;
   border-radius: 9999px;
-  cursor: help;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.on-order-pill:hover {
+  background-color: #dbeafe;
+  border-color: #93c5fd;
 }
 
 .selection-actions-btn {
