@@ -790,6 +790,8 @@ export interface PurchaseItem {
   productBrand?: string;
   productUnit?: string;
   productBoxSize?: number;
+  productHasImage?: boolean;
+  productImageUpdatedAt?: string | null;
   currentProductPurchasePrice?: number;
   lastPurchasePrice?: number;
   lastPurchaseDate?: string | null;

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import type { Purchase } from '../../types';
 import { useCompanyStore } from '../../stores/company.store';
 import { formatCurrency, formatDateTime, formatNumber, amountInFrenchWords } from '../../utils/formatters';
+import { fetchProductImageUrl, getCachedProductImageUrl } from '../../utils/productImageCache';
 import AppModal from '../common/AppModal.vue';
 import AppButton from '../common/AppButton.vue';
 
@@ -17,12 +18,89 @@ const emit = defineEmits<{
 }>();
 
 const companyStore = useCompanyStore();
+const sheetRef = ref<HTMLElement | null>(null);
+const imageUrls = ref<Record<number, string | null>>({});
+const imagesLoading = ref(false);
+let loadGeneration = 0;
+let activePreloadPromise: Promise<void> | null = null;
 
 onMounted(() => {
   if (!companyStore.loadedFull) {
     companyStore.fetchCompanyProfile();
   }
 });
+
+async function preloadPurchaseImages() {
+  const gen = ++loadGeneration;
+  const items = props.purchase?.items || [];
+
+  if (!props.modelValue || items.length === 0) {
+    imageUrls.value = {};
+    imagesLoading.value = false;
+    activePreloadPromise = null;
+    return;
+  }
+
+  const nextMap: Record<number, string | null> = {};
+  const toFetch: Array<{ productId: number; version: string }> = [];
+  const seen = new Set<number>();
+
+  for (const item of items) {
+    if (!item.productId || seen.has(item.productId)) continue;
+    seen.add(item.productId);
+
+    if (item.productHasImage && item.productImageUpdatedAt) {
+      const cached = getCachedProductImageUrl(item.productId, item.productImageUpdatedAt);
+      if (cached) {
+        nextMap[item.productId] = cached;
+      } else {
+        nextMap[item.productId] = null;
+        toFetch.push({ productId: item.productId, version: item.productImageUpdatedAt });
+      }
+    } else {
+      nextMap[item.productId] = null;
+    }
+  }
+
+  imageUrls.value = nextMap;
+
+  if (toFetch.length === 0) {
+    imagesLoading.value = false;
+    activePreloadPromise = null;
+    return;
+  }
+
+  imagesLoading.value = true;
+  const promise = (async () => {
+    const results = await Promise.all(
+      toFetch.map(async ({ productId, version }) => {
+        const url = await fetchProductImageUrl(productId, version);
+        return { productId, url };
+      })
+    );
+    if (gen !== loadGeneration) return;
+    const updated = { ...imageUrls.value };
+    for (const { productId, url } of results) {
+      updated[productId] = url;
+    }
+    imageUrls.value = updated;
+    imagesLoading.value = false;
+  })();
+
+  activePreloadPromise = promise;
+  await promise;
+  if (gen === loadGeneration) {
+    activePreloadPromise = null;
+  }
+}
+
+watch(
+  () => [props.modelValue, props.purchase] as const,
+  () => {
+    void preloadPurchaseImages();
+  },
+  { immediate: true }
+);
 
 const isPendingOrder = computed(() => props.purchase?.status === 'PENDING');
 const isConfirmedOrder = computed(() => props.purchase?.status === 'CONFIRMED');
@@ -57,7 +135,26 @@ const remainingAmount = computed(() => {
 
 const printTimestamp = computed(() => formatDateTime(new Date(), false));
 
-function handlePrint() {
+async function handlePrint() {
+  if (activePreloadPromise) {
+    await activePreloadPromise;
+  }
+  await nextTick();
+
+  const imgs = sheetRef.value ? Array.from(sheetRef.value.querySelectorAll('img')) : [];
+  await Promise.all(
+    imgs.map((img) => {
+      if (img.complete && img.naturalWidth > 0) {
+        return typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        const done = () => resolve();
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+      });
+    })
+  );
+
   window.print();
 }
 </script>
@@ -79,13 +176,13 @@ function handlePrint() {
           <AppButton variant="secondary" size="sm" @click="emit('update:modelValue', false)">
             Fermer
           </AppButton>
-          <AppButton variant="primary" size="sm" @click="handlePrint">
-            Imprimer Bon d'Achat
+          <AppButton variant="primary" size="sm" :disabled="imagesLoading" @click="handlePrint">
+            {{ imagesLoading ? 'Chargement des photos...' : "Imprimer Bon d'Achat" }}
           </AppButton>
         </div>
       </div>
 
-      <div v-if="purchase" class="a4-sheet printable-doc-target">
+      <div v-if="purchase" ref="sheetRef" class="a4-sheet printable-doc-target">
         <header class="doc-header">
           <div class="company-block">
             <h1 class="company-name">{{ companyStore.legalName }}</h1>
@@ -142,7 +239,7 @@ function handlePrint() {
           <thead>
             <tr>
               <th style="width: 36px;">#</th>
-              <th>Référence</th>
+              <th class="col-photo text-center">Photo</th>
               <th>Désignation</th>
               <th class="text-right" style="width: 100px;">Quantité</th>
               <th class="text-right" style="width: 160px;">Prix Unitaire</th>
@@ -151,7 +248,23 @@ function handlePrint() {
           <tbody>
             <tr v-for="(item, idx) in purchase.items" :key="item.id || idx">
               <td class="font-mono">{{ idx + 1 }}</td>
-              <td class="font-mono font-bold">{{ item.productReference }}</td>
+              <td class="col-photo text-center">
+                <div class="product-photo-frame">
+                  <img
+                    v-if="imageUrls[item.productId]"
+                    :src="imageUrls[item.productId]!"
+                    :alt="item.productName"
+                    class="product-photo-img"
+                  />
+                  <span v-else class="product-photo-placeholder" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <polyline points="21 15 16 10 5 21" />
+                    </svg>
+                  </span>
+                </div>
+              </td>
               <td>{{ item.productName }}</td>
               <td class="text-right font-mono">{{ formatNumber(item.quantity) }}</td>
               <td class="text-right blank-price-cell"></td>
@@ -164,7 +277,7 @@ function handlePrint() {
           <thead>
             <tr>
               <th style="width: 36px;">#</th>
-              <th>Référence</th>
+              <th class="col-photo text-center">Photo</th>
               <th>Désignation</th>
               <th class="text-right">Quantité</th>
               <th class="text-right">Prix Unitaire</th>
@@ -174,7 +287,23 @@ function handlePrint() {
           <tbody>
             <tr v-for="(item, idx) in purchase.items" :key="item.id || idx">
               <td class="font-mono">{{ idx + 1 }}</td>
-              <td class="font-mono font-bold">{{ item.productReference }}</td>
+              <td class="col-photo text-center">
+                <div class="product-photo-frame">
+                  <img
+                    v-if="imageUrls[item.productId]"
+                    :src="imageUrls[item.productId]!"
+                    :alt="item.productName"
+                    class="product-photo-img"
+                  />
+                  <span v-else class="product-photo-placeholder" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <polyline points="21 15 16 10 5 21" />
+                    </svg>
+                  </span>
+                </div>
+              </td>
               <td>{{ item.productName }}</td>
               <td class="text-right font-mono">{{ formatNumber(item.quantity) }}</td>
               <td class="text-right font-mono">{{ formatCurrency(item.unitPrice) }}</td>
@@ -426,6 +555,7 @@ function handlePrint() {
   border: 1px solid #d4d4d4;
   padding: 7px 9px;
   text-align: left;
+  vertical-align: middle;
 }
 
 .items-table th {
@@ -433,6 +563,51 @@ function handlePrint() {
   font-weight: 700;
   font-size: 11.5px;
   text-transform: uppercase;
+}
+
+.col-photo {
+  width: 76px;
+}
+
+.items-table td.col-photo {
+  padding: 5px 6px;
+}
+
+.product-photo-frame {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border: 1px solid #e5e5e5;
+  border-radius: 4px;
+  padding: 2px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.product-photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.product-photo-placeholder {
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fafafa;
+  color: #a3a3a3;
+  border-radius: 2px;
+}
+
+.text-center {
+  text-align: center !important;
 }
 
 .text-right {
@@ -537,6 +712,13 @@ function handlePrint() {
   .a4-sheet {
     border: none;
     padding: 0;
+  }
+  .items-table thead {
+    display: table-header-group;
+  }
+  .items-table tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
   }
 }
 </style>

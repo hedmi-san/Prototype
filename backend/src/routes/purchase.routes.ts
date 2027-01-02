@@ -77,12 +77,15 @@ async function fetchFullPurchaseById(id: number) {
     SELECT pi.id, pi.product_id, prod.name as product_name, prod.reference as product_reference,
            prod.brand as product_brand, prod.unit as product_unit, prod.box_size as product_box_size,
            prod.purchase_price as current_product_purchase_price,
+           (pimg.product_id IS NOT NULL) as product_has_image,
+           pimg.updated_at as product_image_updated_at,
            lp.unit_price as last_purchase_price,
            lp.purchase_date as last_purchase_date,
            lp.supplier_name as last_supplier_name,
            pi.quantity, pi.unit_price, pi.subtotal, pi.update_product_price
     FROM purchase_items pi
     JOIN products prod ON pi.product_id = prod.id
+    LEFT JOIN product_images pimg ON pimg.product_id = prod.id
     LEFT JOIN LATERAL (
       SELECT pi2.unit_price,
              COALESCE(pu2.purchase_date, pu2.created_at) as purchase_date,
@@ -111,6 +114,8 @@ async function fetchFullPurchaseById(id: number) {
       productBrand: i.product_brand || '',
       productUnit: i.product_unit || 'PIECE',
       productBoxSize: Number(i.product_box_size || 0),
+      productHasImage: Boolean(i.product_has_image),
+      productImageUpdatedAt: i.product_image_updated_at ? new Date(i.product_image_updated_at).toISOString() : null,
       currentProductPurchasePrice: currentCatalogPrice,
       lastPurchasePrice: hasPurchaseHistory ? Number(i.last_purchase_price) : currentCatalogPrice,
       lastPurchaseDate: i.last_purchase_date || null,
@@ -733,9 +738,12 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
         SELECT pi.id, pi.purchase_id, pi.product_id, p.name as product_name, p.reference as product_reference,
                p.brand as product_brand, p.unit as product_unit, p.box_size as product_box_size,
                p.purchase_price as current_product_purchase_price,
+               (pimg.product_id IS NOT NULL) as product_has_image,
+               pimg.updated_at as product_image_updated_at,
                pi.quantity, pi.unit_price, pi.subtotal, pi.update_product_price
         FROM purchase_items pi
         JOIN products p ON pi.product_id = p.id
+        LEFT JOIN product_images pimg ON pimg.product_id = p.id
         WHERE pi.purchase_id = ANY($1::int[])
         ORDER BY pi.id ASC
       `, [purchaseIds]);
@@ -752,6 +760,8 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
           productBrand: item.product_brand || '',
           productUnit: item.product_unit || 'PIECE',
           productBoxSize: Number(item.product_box_size || 0),
+          productHasImage: Boolean(item.product_has_image),
+          productImageUpdatedAt: item.product_image_updated_at ? new Date(item.product_image_updated_at).toISOString() : null,
           currentProductPurchasePrice: Number(item.current_product_purchase_price || 0),
           quantity: Number(item.quantity),
           unitPrice: Number(item.unit_price),
